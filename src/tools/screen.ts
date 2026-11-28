@@ -2,7 +2,10 @@ import { writeFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { audit, OCR_LANGUAGE, OCR_THREAD_LIMIT, pathAllowed } from "../config.js";
-import { fail, imageResult, markdownTable, parseJson, runRaw, runCommand, textResult, truncate } from "../lib.js";
+import {
+  fail, imageResult, markdownTable, parseJson, runRaw, runCommand,
+  screenTextResult, UNTRUSTED_SCREEN_NOTE, truncate,
+} from "../lib.js";
 
 interface Monitor {
   id: number;
@@ -101,8 +104,8 @@ export function registerScreenTools(server: McpServer): void {
           target ? `Saved: ${target}` : "",
         ].filter(Boolean).join("\n");
         await audit("take_screenshot", { region, format, scale, save_path: target, bytes: buffer.length });
-        if (!include_image) return textResult(note);
-        return imageResult(buffer.toString("base64"), mime, note);
+        if (!include_image) return screenTextResult(note);
+        return imageResult(buffer.toString("base64"), mime, `${note}\n${UNTRUSTED_SCREEN_NOTE}`);
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
       }
@@ -129,7 +132,7 @@ export function registerScreenTools(server: McpServer): void {
           m.activeWorkspace?.name || "-",
         ]);
         await audit("get_screen_size", { monitors: list.length });
-        return textResult(truncate(markdownTable(["Output", "Size", "Offset", "Scale", "Hz", "Workspace"], rows)));
+        return screenTextResult(truncate(markdownTable(["Output", "Size", "Offset", "Scale", "Hz", "Workspace"], rows)));
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
       }
@@ -150,8 +153,8 @@ export function registerScreenTools(server: McpServer): void {
       try {
         const list = await monitors();
         await audit("list_outputs", { count: list.length });
-        if (response_format === "json") return textResult(JSON.stringify(list, null, 2));
-        return textResult(
+        if (response_format === "json") return screenTextResult(JSON.stringify(list, null, 2));
+        return screenTextResult(
           truncate(
             markdownTable(
               ["Name", "ID", "Resolution", "Position", "Scale", "Refresh", "Active workspace"],
@@ -197,7 +200,7 @@ export function registerScreenTools(server: McpServer): void {
         });
         await audit("ocr_screen", { region, language, bytes: buffer.length });
         if (r.code !== 0) return fail(r.stderr.trim() || `tesseract exit ${r.code}`);
-        return textResult(truncate(r.stdout.trim() || "(no text detected)"));
+        return screenTextResult(truncate(r.stdout.trim() || "(no text detected)"));
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
       }

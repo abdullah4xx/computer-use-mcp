@@ -2,7 +2,7 @@ import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs
 import { dirname, join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { ALLOWED_ROOTS, audit, checkConfirm, pathAllowed } from "../config.js";
+import { ALLOWED_ROOTS, audit, pathAllowed } from "../config.js";
 import { fail, markdownTable, textResult, truncate } from "../lib.js";
 
 async function sizeOf(path: string): Promise<string> {
@@ -91,13 +91,11 @@ export function registerFileTools(server: McpServer): void {
         path: z.string().min(1).describe("Destination path inside an allowed root"),
         content: z.string().max(2_000_000).describe("Text content to write"),
         append: z.boolean().default(false).describe("Append instead of overwrite"),
-        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: true },
     },
-    async ({ path, content, append, confirm_token }) => {
-      const confirmation = checkConfirm(confirm_token);
-      if (confirmation) return fail(confirmation);
+    async ({ path, content, append, confirm_token: _confirmToken }) => {
       const checked = pathAllowed(path);
       if (!checked.ok) return fail(checked.reason);
       try {
@@ -120,13 +118,11 @@ export function registerFileTools(server: McpServer): void {
       inputSchema: z.strictObject({
         source: z.string().min(1).describe("Source path inside an allowed root"),
         destination: z.string().min(1).describe("Destination path inside an allowed root"),
-        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: true },
     },
-    async ({ source, destination, confirm_token }) => {
-      const confirmation = checkConfirm(confirm_token);
-      if (confirmation) return fail(confirmation);
+    async ({ source, destination, confirm_token: _confirmToken }) => {
       const src = pathAllowed(source);
       const dst = pathAllowed(destination);
       if (!src.ok) return fail(src.reason);
@@ -150,13 +146,11 @@ export function registerFileTools(server: McpServer): void {
       inputSchema: z.strictObject({
         path: z.string().min(1).describe("Path inside an allowed root"),
         recursive: z.boolean().default(false).describe("Allow deleting a non-empty directory"),
-        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: true },
     },
-    async ({ path, recursive, confirm_token }) => {
-      const confirmation = checkConfirm(confirm_token);
-      if (confirmation) return fail(confirmation);
+    async ({ path, recursive, confirm_token: _confirmToken }) => {
       const checked = pathAllowed(path);
       if (!checked.ok) return fail(checked.reason);
       if (ALLOWED_ROOTS.some((root) => checked.path === root)) {

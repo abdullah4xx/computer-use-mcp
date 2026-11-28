@@ -1,0 +1,137 @@
+/**
+ * Seeded randomness and human "persona" parameters.
+ *
+ * Everything in this module is pure: the same seed and the same sequence of
+ * calls always produce the same numbers. The MCP process keeps one session
+ * state so a sequence of gestures shares a slowly drifting factor, while
+ * tests and plot scripts can create their own isolated RNG.
+ */
+
+import { HUMAN_PERSONA_NAME, HUMAN_SEED } from "./config.js";
+
+export type PersonaName = "careful" | "average" | "fast" | "relaxed";
+
+export interface Persona {
+  name: PersonaName;
+  /** Curvature bias of the movement arc; positive bends left of the straight line. */
+  arcBias: number;
+  /** Lognormal spread of movement duration (larger = more variable). */
+  sigma: number;
+  /** Fraction of the distance used for overshoot/undershoot corrections. */
+  overshootScale: number;
+  /** Frequency of the small hand tremor in Hz. */
+  tremorFreqHz: number;
+  /** 0..1; higher means shorter, more regular keystrokes. */
+  typingSkill: number;
+  /** Per-gesture slowing as the session wears on. */
+  fatigueRate: number;
+}
+
+export const PERSONAS: Record<PersonaName, Persona> = {
+  careful: {
+    name: "careful", arcBias: 0.08, sigma: 0.22, overshootScale: 0.035,
+    tremorFreqHz: 5.5, typingSkill: 0.62, fatigueRate: 0.10,
+  },
+  average: {
+    name: "average", arcBias: 0.03, sigma: 0.30, overshootScale: 0.055,
+    tremorFreqHz: 7, typingSkill: 0.78, fatigueRate: 0.06,
+  },
+  fast: {
+    name: "fast", arcBias: -0.02, sigma: 0.38, overshootScale: 0.085,
+    tremorFreqHz: 9, typingSkill: 0.90, fatigueRate: 0.11,
+  },
+  relaxed: {
+    name: "relaxed", arcBias: 0.05, sigma: 0.26, overshootScale: 0.04,
+    tremorFreqHz: 4.5, typingSkill: 0.68, fatigueRate: 0.03,
+  },
+};
+
+export function personaFromName(name?: string): Persona {
+  return PERSONAS[(name as PersonaName) ?? "average"] ?? PERSONAS.average;
+}
+
+/** mulberry32: tiny, fast, deterministic and good enough for input timing. */
+export class Rng {
+  private state: number;
+
+  constructor(readonly seed: number) {
+    this.state = seed >>> 0;
+  }
+
+  next(): number {
+    this.state = (this.state + 0x6d2b79f5) >>> 0;
+    let t = this.state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  range(min: number, max: number): number {
+    return min + this.next() * (max - min);
+  }
+
+  /** Inclusive integer in [min, max]. */
+  int(min: number, max: number): number {
+    return min + Math.floor(this.next() * (max - min + 1));
+  }
+
+  bool(probability = 0.5): boolean {
+    return this.next() < probability;
+  }
+
+  pick<T>(items: readonly T[]): T {
+    return items[Math.min(items.length - 1, Math.floor(this.next() * items.length))]!;
+  }
+
+  /** Standard normal using the Box-Muller transform. */
+  normal(): number {
+    const u = Math.max(1e-12, this.next());
+    const v = this.next();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  /** Median-preserving lognormal: its mean is close to exp(mu). */
+  lognormal(mu = 0, sigma = 1): number {
+    return Math.exp(mu + sigma * this.normal());
+  }
+
+  /** Deterministic independent stream for a sub-model (e.g. typing). */
+  fork(salt: number): Rng {
+    let h = (this.state ^ (salt * 0x9e3779b9)) >>> 0;
+    h = Math.imul(h ^ (h >>> 16), 0x7feb352d) >>> 0;
+    h = Math.imul(h ^ (h >>> 15), 0x846ca68b) >>> 0;
+    return new Rng((h ^ (h >>> 16)) >>> 0);
+  }
+}
+
+export interface SessionState {
+  rng: Rng;
+  persona: Persona;
+  /** AR(1) multiplier around 1.0, nudged after every planned gesture. */
+  factor: number;
+  gestures: number;
+}
+
+/** AR(1) relaxation back toward 1 with a small persona-scaled jitter. */
+export function nextSessionFactor(previous: number, rng: Rng, persona: Persona): number {
+  const phi = 0.78;
+  const jitter = rng.normal() * (0.04 + persona.sigma * 0.06);
+  return Math.min(1.45, Math.max(0.7, 1 + phi * (previous - 1) + jitter));
+}
+
+export function createSessionState(seed = HUMAN_SEED, persona = personaFromName(HUMAN_PERSONA_NAME)): SessionState {
+  return { rng: new Rng(seed), persona, factor: 1, gestures: 0 };
+}
+
+/** Advance the shared session factor once per planned gesture. */
+export function advanceSession(state: SessionState): void {
+  state.factor = nextSessionFactor(state.factor, state.rng, state.persona);
+  state.gestures += 1;
+}
+
+const session = createSessionState();
+
+/** Process-wide session; mutations are deliberate, reads are plain references. */
+export function humanSession(): SessionState {
+  return session;
+}

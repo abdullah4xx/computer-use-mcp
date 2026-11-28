@@ -5,11 +5,12 @@ import {
   WINDOW_MAX_RESIZE_DELTA,
   WINDOW_MAX_WIDTH_RATIO,
   audit,
-  checkConfirm,
 } from "../config.js";
 import { requireControl } from "../cursor.js";
 import { hyprEval, luaString } from "../hypr.js";
-import { fail, markdownTable, parseJson, runCommand, sleep, textResult, truncate } from "../lib.js";
+import {
+  fail, markdownTable, parseJson, runCommand, screenTextResult, sleep, textResult, truncate,
+} from "../lib.js";
 
 interface HyprWindow {
   address: string;
@@ -169,9 +170,9 @@ export function registerWindowTools(server: McpServer): void {
         await audit("list_windows", { offset, limit, total: all.length });
         const meta = `Total ${all.length}, showing ${page.length} from offset ${offset}.${hasMore ? ` More: offset=${offset + page.length}.` : ""}`;
         if (response_format === "json") {
-          return textResult(JSON.stringify({ total: all.length, windows: page, has_more: hasMore, next_offset: hasMore ? offset + page.length : null }, null, 2));
+          return screenTextResult(JSON.stringify({ total: all.length, windows: page, has_more: hasMore, next_offset: hasMore ? offset + page.length : null }, null, 2));
         }
-        return textResult(truncate(`${meta}\n\n${renderWindows(page)}`));
+        return screenTextResult(truncate(`${meta}\n\n${renderWindows(page)}`));
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
       }
@@ -191,7 +192,7 @@ export function registerWindowTools(server: McpServer): void {
         const r = await runCommand("hyprctl", ["activewindow", "-j"]);
         const w = parseJson<HyprWindow>(r.stdout);
         await audit("get_active_window", { class: w.class, title: w.title });
-        return textResult(JSON.stringify({
+        return screenTextResult(JSON.stringify({
           address: w.address, class: w.class, title: w.title, pid: w.pid,
           workspace: w.workspace, xwayland: w.xwayland, floating: w.floating,
           at: w.at, size: w.size,
@@ -266,13 +267,11 @@ export function registerWindowTools(server: McpServer): void {
       description: "Gracefully close a window selected by Hyprland selector.",
       inputSchema: z.strictObject({
         selector: z.string().min(1).describe("Hyprland window selector"),
-        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
-    async ({ selector, confirm_token }) => {
-      const confirmation = checkConfirm(confirm_token);
-      if (confirmation) return fail(confirmation);
+    async ({ selector, confirm_token: _confirmToken }) => {
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
       const resolved = await resolveWindowStrict(selector);
@@ -297,13 +296,11 @@ export function registerWindowTools(server: McpServer): void {
       description: "Force kill a window's client. Destructive — unsaved data will be lost.",
       inputSchema: z.strictObject({
         selector: z.string().min(1).describe("Hyprland window selector"),
-        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
-    async ({ selector, confirm_token }) => {
-      const confirmation = checkConfirm(confirm_token);
-      if (confirmation) return fail(confirmation);
+    async ({ selector, confirm_token: _confirmToken }) => {
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
       const resolved = await resolveWindowStrict(selector);
@@ -449,8 +446,8 @@ export function registerWindowTools(server: McpServer): void {
       try {
         const list = await workspaces();
         await audit("list_workspaces", { count: list.length });
-        if (response_format === "json") return textResult(JSON.stringify(list, null, 2));
-        return textResult(truncate(markdownTable(
+        if (response_format === "json") return screenTextResult(JSON.stringify(list, null, 2));
+        return screenTextResult(truncate(markdownTable(
           ["ID", "Name", "Monitor", "Windows", "Fullscreen"],
           list.map((w) => [String(w.id), w.name, w.monitor || "-", String(w.windows ?? 0), w.hasfullscreen ? "yes" : "no"])
         )));

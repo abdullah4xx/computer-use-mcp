@@ -3,11 +3,14 @@ import { readFile, writeFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import {
-  ALLOWED_ROOTS, AUDIT_ENABLED, AUDIT_FILE, EDITAGENT_DIR,
-  CONFIG_DIR, DISABLE_FILE, REQUIRE_CONFIRM, SHELL_ALLOWLIST,
-  USER_IDLE_MS, AGENT_APP_IDLE_MS, PERMISSION_NOTIFY_ENABLED,
-  audit, getMode, isDisabled,
+  ALLOW_WINDOW_MAXIMIZE, ALLOWED_ROOTS, AUDIT_ENABLED, AUDIT_FILE, EDITAGENT_DIR,
+  CONFIG_DIR, DISABLE_FILE, DRIFT_CHECK, DRIFT_STRIKES, DRIFT_TOLERANCE_PX,
+  HELPER_CHUNK_MS, HUMAN_MAX_TOTAL_MS, HUMAN_PASTE_THRESHOLD, HUMAN_PATH_MODEL,
+  HUMAN_PERSONA_NAME, HUMAN_SEED, HUMAN_TYPOS, REQUIRE_CONFIRM, SCREEN_EXTENT_CACHE_MS,
+  SHELL_ALLOWLIST, USER_IDLE_MS, AGENT_APP_IDLE_MS, PERMISSION_NOTIFY_ENABLED,
+  WINDOW_MAX_WIDTH_RATIO, audit, getMode, isDisabled,
 } from "../config.js";
+import { FULL_GUIDE } from "../guide.js";
 import { fail, runCommand, textResult, truncate } from "../lib.js";
 
 const COMMANDS = ["hyprctl", "grim", "import", "slurp", "wl-copy", "wl-paste", "pactl", "playerctl", "tesseract", "gdbus", "gsettings", "python3", "xdotool", "ydotool", "wtype"];
@@ -45,6 +48,22 @@ export function registerSafetyTools(server: McpServer): void {
         agent_app_idle_ms: AGENT_APP_IDLE_MS,
         permission_notification: PERMISSION_NOTIFY_ENABLED,
         require_confirm: REQUIRE_CONFIRM,
+        confirmation_owner: "client_permissions",
+        seed: HUMAN_SEED,
+        persona: HUMAN_PERSONA_NAME,
+        path_model: HUMAN_PATH_MODEL,
+        flags: {
+          drift_check: DRIFT_CHECK,
+          drift_tolerance_px: DRIFT_TOLERANCE_PX,
+          drift_strikes: DRIFT_STRIKES,
+          helper_chunk_ms: HELPER_CHUNK_MS,
+          paste_threshold: HUMAN_PASTE_THRESHOLD,
+          human_typos: HUMAN_TYPOS,
+          human_max_total_ms: HUMAN_MAX_TOTAL_MS,
+          screen_extent_cache_ms: SCREEN_EXTENT_CACHE_MS,
+          allow_maximize: ALLOW_WINDOW_MAXIMIZE,
+          window_max_width_ratio: WINDOW_MAX_WIDTH_RATIO,
+        },
         shell_allowlist: SHELL_ALLOWLIST ?? null,
         allowed_roots: ALLOWED_ROOTS,
         distinct_agent_cursor: caps.gsettings,
@@ -52,6 +71,20 @@ export function registerSafetyTools(server: McpServer): void {
       };
       await audit("get_status", {});
       return textResult(JSON.stringify(status, null, 2));
+    }
+  );
+
+  server.registerTool(
+    "get_guide",
+    {
+      title: "Get computer-use guide",
+      description: "Fallback only: return the full behavior and settings guide. Short instructions arrive at initialize.",
+      inputSchema: z.strictObject({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      await audit("get_guide", {});
+      return textResult(FULL_GUIDE);
     }
   );
 

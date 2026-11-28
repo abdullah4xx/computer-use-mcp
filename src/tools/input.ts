@@ -5,6 +5,8 @@ import {
   AGENT_MOVE_DURATION_MS,
   audit,
   getMode,
+  HUMAN_PATH_MODEL,
+  HUMAN_TYPOS,
   PASTE_MODIFIERS,
   setMode,
   TYPE_GAP_MS,
@@ -14,15 +16,20 @@ import {
 } from "../config.js";
 import { guardUserInput, noteAgentMotion, waitForUserIdle } from "../activity.js";
 import { restoreClipboard, saveClipboard, writeClipboard } from "../clipboard.js";
-import { clickTimings, scrollNotches, typingDelaysMs } from "../human.js";
+import {
+  clickTimings, planMove, planTyping, scrollNotches, type HumanPoint, type TypingHow,
+} from "../human.js";
+import { advanceSession, humanSession } from "../persona.js";
 import { focusSelector } from "./window.js";
 import { captureLayout, restoreLayout } from "../session.js";
 import {
+  checkPointerBounds,
   currentCursorPosition,
   requireControl,
   getCursorState,
   humanMoveLines,
   movementLines,
+  runHumanMotion,
   moveCursor,
   pointerCoords,
   screenExtent,
@@ -214,20 +221,29 @@ async function pasteUnicodeText(
   return text.length;
 }
 
-/** Human-mode typing: per-character delays, large wlkey batches, user checks. */
-async function typeHuman(text: string, paste_modifiers: string) {
+/** Human-mode typing: seeded QWERTY/bigram timing, word paste and opt-in typos. */
+async function typeHuman(
+  text: string,
+  paste_modifiers: string,
+  how: TypingHow,
+  humanizeErrors: boolean
+) {
   const savedLayout = await captureLayout();
-  const chars = Array.from(text);
-  const delays = typingDelaysMs(text);
+  const session = humanSession();
+  const plan = planTyping(text, {
+    rng: session.rng.fork(0x48554d41),
+    persona: session.persona,
+    factor: session.factor,
+    how,
+    errors: humanizeErrors,
+  });
+  advanceSession(session);
   const errors: string[] = [];
   let typed = 0;
   let pasted = 0;
   let batch: string[] = [];
   let batchChars = 0;
-  let unicodeBuffer = "";
-
-  const needsPaste = chars.some((ch) => !charSpec(ch).key);
-  const savedClipboard = needsPaste ? await saveClipboard() : null;
+  const savedClipboard = plan.action === "paste" ? await saveClipboard() : null;
 
   const flushBatch = async (): Promise<boolean> => {
     if (batch.length === 0) return true;
@@ -241,39 +257,28 @@ async function typeHuman(text: string, paste_modifiers: string) {
     return r.ok;
   };
 
-  const pasteUnicode = async (): Promise<boolean> => {
-    if (!unicodeBuffer) return true;
-    const guard = await guardUserInput();
-    if (!guard.ok) return false;
-    pasted += await pasteUnicodeText(unicodeBuffer, paste_modifiers, errors);
-    unicodeBuffer = "";
-    return true;
-  };
-
   let stopped = false;
   try {
-    outer: for (let i = 0; i < chars.length; i++) {
-      const ch = chars[i]!;
-      const spec = charSpec(ch);
-      if (spec.key) {
-        if (unicodeBuffer) {
-          if (!(await flushBatch()) || !(await pasteUnicode())) { stopped = true; break outer; }
+    if (plan.action === "paste") {
+      const guard = await guardUserInput();
+      if (!guard.ok) stopped = true;
+      else pasted = await pasteUnicodeText(text, paste_modifiers, errors);
+    } else {
+      for (const step of plan.steps) {
+        if (step.ch === "\b") {
+          batch.push("tap KEY_BACKSPACE", `sleep ${step.delayMs}`);
+        } else {
+          const spec = charSpec(step.ch);
+          if (!spec.key) continue;
+          batch.push(...keyCommands([spec]), `sleep ${step.delayMs}`);
+          if (!step.isCorrection) batchChars += 1;
         }
-        batch.push(...keyCommands([spec]), `sleep ${delays[i] ?? 1}`);
-        batchChars += 1;
-        if (batchChars >= 200) {
-          if (!(await flushBatch())) { stopped = true; break outer; }
-        }
-      } else {
-        if (!(await flushBatch())) { stopped = true; break outer; }
-        unicodeBuffer += ch;
-        if (unicodeBuffer.length >= 40) {
-          if (!(await pasteUnicode())) { stopped = true; break outer; }
+        if (batchChars >= 200 || batch.length >= 600) {
+          if (!(await flushBatch())) { stopped = true; break; }
         }
       }
+      if (!stopped) stopped = !(await flushBatch());
     }
-    if (!stopped && !(await flushBatch())) stopped = true;
-    if (!stopped && !(await pasteUnicode())) stopped = true;
   } finally {
     if (savedClipboard && !(await restoreClipboard(savedClipboard))) {
       errors.push("could not restore the previous clipboard");
@@ -281,10 +286,87 @@ async function typeHuman(text: string, paste_modifiers: string) {
     await restoreLayout(savedLayout);
   }
 
-  await audit("type_text", { chars: text.length, typed, pasted, mode: "human", interrupted: stopped }, !stopped && errors.length === 0);
+  await audit("type_text", {
+    chars: text.length, typed, pasted, mode: "human", action: plan.action,
+    chunks: plan.chunks, planned_ms: plan.totalMs, errors_enabled: humanizeErrors,
+    output_exact: plan.output === text, interrupted: stopped,
+  }, !stopped && errors.length === 0 && plan.output === text);
   if (stopped) return fail(`Stopped because the user became active after ${typed} character(s).`);
   if (errors.length) return fail(errors.join("; "));
-  return textResult(`Typed ${typed} character(s) directly and pasted ${pasted} non-Latin character(s).`);
+  return textResult(
+    `Typed ${typed} character(s) directly in ${plan.chunks} chunk(s).` +
+    (pasted ? ` Pasted ${pasted} character(s) with the clipboard restored.` : "")
+  );
+}
+
+interface NavigateResult {
+  ok: boolean;
+  error?: string;
+  durationMs: number;
+  steps: number;
+  fallback?: string;
+}
+
+/** Human navigation with small-target approach and automatic agent fallback. */
+async function humanNavigate(
+  target: [number, number],
+  extent: [number, number],
+  targetRadius = 16,
+  heldButtons: number[] = []
+): Promise<NavigateResult> {
+  const from = await currentCursorPosition();
+  const fromPointer = await pointerCoords(from[0], from[1]);
+  const toPointer = await pointerCoords(target[0], target[1]);
+  try {
+    const session = humanSession();
+    const plan = planMove(
+      { x: fromPointer[0], y: fromPointer[1] },
+      { x: toPointer[0], y: toPointer[1] },
+      {
+        rng: session.rng, persona: session.persona, factor: session.factor,
+        targetRadius, pathModel: HUMAN_PATH_MODEL,
+      }
+    );
+    advanceSession(session);
+    const result = await runHumanMotion(plan.points, extent, { heldButtons });
+    noteAgentMotion(target[0], target[1], plan.durationMs);
+    return {
+      ok: result.ok, error: result.error, durationMs: plan.durationMs, steps: plan.steps,
+      fallback: result.aborted ? "motion aborted; no further input sent" : undefined,
+    };
+  } catch (error) {
+    const legacy = humanMoveLines(fromPointer, toPointer, extent);
+    const result = await virtualPointer(legacy.lines);
+    noteAgentMotion(target[0], target[1], legacy.durationMs);
+    return {
+      ok: result.ok, error: result.error, durationMs: legacy.durationMs, steps: legacy.steps,
+      fallback: `human planner failed (${(error as Error).message}); used agent motion`,
+    };
+  }
+}
+
+/** A9/A10: a barely visible correction while waiting before a click. */
+async function humanIdleDrift(center: [number, number], extent: [number, number]): Promise<NavigateResult> {
+  const session = humanSession();
+  const rng = session.rng.fork(0x49444c45);
+  const p = await pointerCoords(center[0], center[1]);
+  const points: HumanPoint[] = [
+    { x: p[0], y: p[1], dtMs: 0 },
+    { x: p[0] + rng.int(-2, 2), y: p[1] + rng.int(-2, 2), dtMs: rng.int(40, 90) },
+    { x: p[0], y: p[1], dtMs: rng.int(40, 90) },
+  ];
+  const result = await runHumanMotion(points, extent);
+  noteAgentMotion(center[0], center[1], points[2]!.dtMs);
+  return {
+    ok: result.ok, error: result.error, durationMs: points[2]!.dtMs,
+    steps: points.length, fallback: result.aborted ? "idle drift aborted" : undefined,
+  };
+}
+
+async function checkedTarget(x: number | undefined, y: number | undefined): Promise<[number, number] | string> {
+  if (x === undefined || y === undefined) return "Both x and y are required for this action.";
+  const error = await checkPointerBounds(x, y);
+  return error ?? [x, y];
 }
 
 export function registerInputTools(server: McpServer): void {
@@ -293,16 +375,18 @@ export function registerInputTools(server: McpServer): void {
     {
       title: "Set input mode",
       description:
-        "Switch between fast 'agent' input and human-like 'human' timing. The choice persists in the config directory.",
+        "Switch between fast 'agent' input and human-like 'human' timing for this process. " +
+        "Set persist:true to also save the choice in the config directory for future processes.",
       inputSchema: z.strictObject({
         mode: z.enum(["human", "agent"]).describe("Input mode to use for later calls"),
+        persist: z.boolean().default(false).describe("Save the mode to CONFIG_DIR/mode for future processes"),
       }),
       annotations: { destructiveHint: false },
     },
-    async ({ mode }) => {
-      setMode(mode);
-      await audit("set_mode", { mode });
-      return textResult(`Input mode set to ${mode}.`);
+    async ({ mode, persist }) => {
+      setMode(mode, persist);
+      await audit("set_mode", { mode, persist });
+      return textResult(`Input mode set to ${mode}${persist ? " and saved for future processes" : " for this process only"}.`);
     }
   );
 
@@ -399,16 +483,17 @@ export function registerInputTools(server: McpServer): void {
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
       const from = await currentCursorPosition();
-      const target: [number, number] = x !== undefined && y !== undefined ? [x, y] : from;
       const extent = await screenExtent();
-      const moved = humanMoveLines(
-        await pointerCoords(from[0], from[1]),
-        await pointerCoords(target[0], target[1]),
-        extent
-      );
+      const targetResult = x !== undefined && y !== undefined ? await checkedTarget(x, y) : from;
+      if (typeof targetResult === "string") return fail(targetResult);
+      const target: [number, number] = targetResult;
+      const moved = x !== undefined && y !== undefined
+        ? await humanNavigate(target, extent, 14)
+        : await humanIdleDrift(from, extent);
+      if (!moved.ok) return fail(moved.error || "move before click failed");
       const t = clickTimings();
       const code = MOUSE_BUTTON[button]! + 271;
-      const lines: string[] = [...moved.lines];
+      const lines: string[] = [];
       for (let i = 0; i < count; i++) {
         if (i > 0) lines.push(`sleep ${t.doubleGapMs}`);
         lines.push(
@@ -421,9 +506,14 @@ export function registerInputTools(server: McpServer): void {
       }
       const r = await virtualPointer(lines);
       noteAgentMotion(target[0], target[1], moved.durationMs);
-      await audit("mouse_click", { button, x, y, count, mode: useMode }, r.ok);
+      await audit("mouse_click", {
+        button, x, y, count, mode: useMode, fallback: moved.fallback,
+      }, r.ok);
       if (!r.ok) return fail(r.error || "virtual pointer click failed");
-      return textResult(`${count} × ${button} click sent with human-like timing.`);
+      return textResult(
+        `${count} × ${button} click sent with human-like timing.` +
+        (moved.fallback ? ` (${moved.fallback})` : "")
+      );
     }
   );
 
@@ -463,16 +553,10 @@ export function registerInputTools(server: McpServer): void {
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
       if (x !== undefined && y !== undefined) {
-        const from = await currentCursorPosition();
-        const extent = await screenExtent();
-        const moved = humanMoveLines(
-          await pointerCoords(from[0], from[1]),
-          await pointerCoords(x, y),
-          extent
-        );
-        const moveResult = await virtualPointer(moved.lines);
-        if (!moveResult.ok) return fail(moveResult.error || "move before scroll failed");
-        noteAgentMotion(x, y, moved.durationMs);
+        const target = await checkedTarget(x, y);
+        if (typeof target === "string") return fail(target);
+        const moved = await humanNavigate(target, await screenExtent(), 18);
+        if (!moved.ok) return fail(moved.error || "move before scroll failed");
       }
       const axis = direction === "up" || direction === "down" ? 0 : 1;
       const step = direction === "down" || direction === "right" ? 1 : -1;
@@ -511,31 +595,33 @@ export function registerInputTools(server: McpServer): void {
       const useMode = effectiveMode(mode);
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
+      const startBounds = await checkPointerBounds(from_x, from_y);
+      if (startBounds) return fail(startBounds);
+      const endBounds = await checkPointerBounds(to_x, to_y);
+      if (endBounds) return fail(endBounds);
       const code = MOUSE_BUTTON[button]! + 271;
       const extent = await screenExtent();
 
       if (useMode === "human") {
-        const current = await currentCursorPosition();
-        const startMove = humanMoveLines(
-          await pointerCoords(current[0], current[1]),
-          await pointerCoords(from_x, from_y),
-          extent
+        const start = await checkedTarget(from_x, from_y);
+        if (typeof start === "string") return fail(start);
+        const end = await checkedTarget(to_x, to_y);
+        if (typeof end === "string") return fail(end);
+        const approach = await humanNavigate(start, extent, 16);
+        if (!approach.ok) return fail(approach.error || "move to drag start failed");
+        const down = await virtualPointer([`button ${code} 1`]);
+        if (!down.ok) return fail(down.error || "button down failed");
+        const drag = await humanNavigate(end, extent, 16, [code]);
+        const up = await virtualPointer([`button ${code} 0`]);
+        const ok = drag.ok && up.ok;
+        await audit("mouse_drag", {
+          from_x, from_y, to_x, to_y, button, mode: useMode, fallback: drag.fallback,
+        }, ok);
+        if (!ok) return fail(drag.error || up.error || "drag failed");
+        return textResult(
+          `Dragged ${button} button from ${from_x},${from_y} to ${to_x},${to_y} with a human-like path.` +
+          (drag.fallback ? ` (${drag.fallback})` : "")
         );
-        const dragMove = humanMoveLines(
-          await pointerCoords(from_x, from_y),
-          await pointerCoords(to_x, to_y),
-          extent
-        );
-        const r = await virtualPointer([
-          ...startMove.lines,
-          `button ${code} 1`,
-          ...dragMove.lines,
-          `button ${code} 0`,
-        ]);
-        noteAgentMotion(to_x, to_y, startMove.durationMs + dragMove.durationMs);
-        await audit("mouse_drag", { from_x, from_y, to_x, to_y, button, mode: useMode }, r.ok);
-        if (!r.ok) return fail(r.error || "drag failed");
-        return textResult(`Dragged ${button} button from ${from_x},${from_y} to ${to_x},${to_y} with a human-like path.`);
       }
 
       const moved = await moveCursor(from_x, from_y, { smooth: true });
@@ -596,9 +682,10 @@ export function registerInputTools(server: McpServer): void {
       let commands: string[];
       if (useMode === "human" && mods) {
         const downs = modDowns(mods);
+        const rng = humanSession().rng.fork(0x4b4559);
         commands = [];
         for (const down of downs) {
-          commands.push(down, `sleep ${40 + Math.floor(Math.random() * 81)}`);
+          commands.push(down, `sleep ${40 + rng.int(0, 80)}`);
         }
         if (hold_ms > 0) commands.push(`down ${key}`, `sleep ${hold_ms}`, `up ${key}`);
         else commands.push(`tap ${key}`);
@@ -629,15 +716,21 @@ export function registerInputTools(server: McpServer): void {
           .max(40)
           .default(PASTE_MODIFIERS)
           .describe("Modifiers used to paste non-Latin text; use 'ctrl shift' in terminals such as kitty"),
+        how: z.enum(["auto", "type", "paste"]).optional()
+          .describe("Force typing or clipboard paste; auto picks from text, length and the time budget"),
+        humanize_errors: z.boolean().optional()
+          .describe("Opt in to self-corrected typos; final text is always exact"),
         mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ text, chunk_size, paste_modifiers, mode }) => {
+    async ({ text, chunk_size, paste_modifiers, how, humanize_errors, mode }) => {
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
       const useMode = effectiveMode(mode);
-      if (useMode === "human") return await typeHuman(text, paste_modifiers);
+      if (useMode === "human") {
+        return await typeHuman(text, paste_modifiers, how ?? "auto", humanize_errors ?? HUMAN_TYPOS);
+      }
       const savedLayout = await captureLayout();
       const needsPaste = Array.from(text).some((ch) => !charSpec(ch).key);
       const savedClipboard = needsPaste ? await saveClipboard() : null;

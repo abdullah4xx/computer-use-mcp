@@ -45,9 +45,10 @@ export function getMode(): InputMode {
   return currentMode;
 }
 
-export function setMode(mode: InputMode): void {
+/** By default the change is process-local; persist:true writes CONFIG_DIR/mode. */
+export function setMode(mode: InputMode, persist = false): void {
   currentMode = mode;
-  writeFileSync(MODE_FILE, `${mode}\n`, "utf8");
+  if (persist) writeFileSync(MODE_FILE, `${mode}\n`, "utf8");
 }
 
 function expandHome(p: string): string {
@@ -78,8 +79,9 @@ export const SHELL_ALLOWLIST: string[] | undefined = envAllowlist
   ? envAllowlist.split(",").map((s) => s.trim()).filter(Boolean)
   : undefined;
 
-export const REQUIRE_CONFIRM = process.env.COMPUTER_USE_REQUIRE_CONFIRM === "1";
-export const CONFIRM_TOKEN = process.env.COMPUTER_USE_CONFIRM_TOKEN || "";
+/** Deprecated: client permissions gate destructive actions, not these variables. */
+export const REQUIRE_CONFIRM = false;
+export const CONFIRM_TOKEN = "";
 export const AUDIT_ENABLED = process.env.COMPUTER_USE_AUDIT !== "0";
 export const AUDIT_MAX_BYTES = Math.max(10_000, Number(process.env.COMPUTER_USE_AUDIT_MAX_BYTES || 1_000_000));
 export const AUDIT_KEEP = Math.max(1, Math.min(20, Number(process.env.COMPUTER_USE_AUDIT_KEEP || 3)));
@@ -96,6 +98,22 @@ export const AGENT_MOVE_DURATION_MS = Math.max(0, Math.min(3000, Number(process.
 export const PASTE_MODIFIERS = process.env.COMPUTER_USE_PASTE_MODIFIERS || "ctrl";
 /** Small pause between typed characters so typing is visible rather than instantaneous. */
 export const TYPE_GAP_MS = Math.max(0, Math.min(200, Number(process.env.COMPUTER_USE_TYPE_GAP_MS || 18)));
+
+// Phase 5-v3: seeded human-input model. Defaults are deterministic so plots and
+// tests are reproducible; set a new seed to get a different "person" each run.
+export const HUMAN_SEED = Number.isFinite(Number(process.env.COMPUTER_USE_SEED))
+  ? Number(process.env.COMPUTER_USE_SEED) >>> 0
+  : 20261129;
+export const HUMAN_PERSONA_NAME = process.env.COMPUTER_USE_PERSONA || "average";
+export const HUMAN_PATH_MODEL = process.env.COMPUTER_USE_PATH_MODEL === "minjerk" ? "minjerk" : "sigma";
+export const DRIFT_CHECK = process.env.COMPUTER_USE_DRIFT_CHECK !== "0";
+export const DRIFT_TOLERANCE_PX = Math.max(5, Number(process.env.COMPUTER_USE_DRIFT_TOLERANCE_PX || 40));
+export const DRIFT_STRIKES = Math.max(1, Math.min(5, Number(process.env.COMPUTER_USE_DRIFT_STRIKES || 2)));
+export const HELPER_CHUNK_MS = Math.max(40, Math.min(250, Number(process.env.COMPUTER_USE_HELPER_CHUNK_MS || 120)));
+export const HUMAN_PASTE_THRESHOLD = Math.max(1, Number(process.env.COMPUTER_USE_HUMAN_PASTE_THRESHOLD || 400));
+export const HUMAN_TYPOS = process.env.COMPUTER_USE_HUMAN_TYPOS === "1";
+export const HUMAN_MAX_TOTAL_MS = Math.max(1000, Number(process.env.COMPUTER_USE_HUMAN_MAX_TOTAL_MS || 90000));
+export const SCREEN_EXTENT_CACHE_MS = Math.max(1000, Number(process.env.COMPUTER_USE_SCREEN_EXTENT_CACHE_MS || 30000));
 /** Default OCR language; Arabic works when `tesseract-data-ara` is installed. */
 export const OCR_LANGUAGE = process.env.COMPUTER_USE_OCR_LANGUAGE || "eng";
 /** Tesseract starts far faster with one thread than with its default thread pool. */
@@ -178,11 +196,12 @@ export function pathAllowed(inputPath: string): { ok: true; path: string } | { o
   return { ok: true, path: candidate };
 }
 
-export function checkConfirm(token?: string): string | null {
-  if (!REQUIRE_CONFIRM) return null;
-  if (!token) return "This action requires confirmation. Pass confirm_token=<token>.";
-  if (!CONFIRM_TOKEN) return "COMPUTER_USE_CONFIRM_TOKEN is not configured; confirmation cannot be verified.";
-  if (token !== CONFIRM_TOKEN) return "confirm_token does not match.";
+/**
+ * Deprecated no-op kept for schema compatibility. Destructive-action approval
+ * belongs to the MCP client's permissions (the `computer_*` patterns).
+ * The server never asks for or verifies a confirmation token.
+ */
+export function checkConfirm(_token?: string): string | null {
   return null;
 }
 

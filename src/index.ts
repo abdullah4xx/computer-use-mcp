@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { isDisabled } from "./config.js";
 import { restoreAgentCursor } from "./cursor.js";
+import { SERVER_INSTRUCTIONS } from "./guide.js";
 import { rememberSessionStartLayout } from "./session.js";
 import { fail } from "./lib.js";
 import { registerClipboardTools } from "./tools/clipboard.js";
@@ -16,10 +17,13 @@ import { registerSystemTools } from "./tools/system.js";
 import { registerWindowTools } from "./tools/window.js";
 
 /** Tools that must remain available when the global kill switch is off. */
-const SAFE_TOOLS = new Set(["get_status", "set_enabled", "get_audit_log"]);
+const SAFE_TOOLS = new Set(["get_status", "set_enabled", "get_audit_log", "get_guide"]);
 
 function createServer(): McpServer {
-  const server = new McpServer({ name: "computer-use-mcp-server", version: "1.0.0" });
+  const server = new McpServer(
+    { name: "computer-use-mcp-server", version: "1.0.0" },
+    { instructions: SERVER_INSTRUCTIONS }
+  );
   const register = server.registerTool.bind(server) as (...args: any[]) => any;
 
   // Wrap every handler so the kill switch applies uniformly without touching each tool.

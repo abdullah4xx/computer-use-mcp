@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { arch, cpus, freemem, hostname, platform, release, totalmem, uptime } from "node:os";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { audit, checkConfirm, checkConfirm as confirm, checkShell, COMMAND_TIMEOUT_MS } from "../config.js";
+import { audit, checkShell, COMMAND_TIMEOUT_MS } from "../config.js";
 import { resetPermission } from "../activity.js";
 import { requireControl, restoreAgentCursor } from "../cursor.js";
 import { finishAgentSession, sessionStartLayout, trackApp } from "../session.js";
@@ -91,17 +91,15 @@ export function registerSystemTools(server: McpServer): void {
       title: "Run shell command",
       description:
         "Run a shell command with a timeout, capturing stdout and stderr. Subject to the optional " +
-        "COMPUTER_USE_SHELL_ALLOWLIST and COMPUTER_USE_REQUIRE_CONFIRM settings, and always audited.",
+        "COMPUTER_USE_SHELL_ALLOWLIST and always audited; destructive approval belongs to client permissions.",
       inputSchema: z.strictObject({
         command: z.string().min(1).max(8000).describe("Shell command to execute"),
         timeout_ms: z.number().int().min(100).max(120_000).default(COMMAND_TIMEOUT_MS).describe("Timeout in milliseconds"),
-        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
-    async ({ command, timeout_ms, confirm_token }) => {
-      const confirmation = checkConfirm(confirm_token);
-      if (confirmation) return fail(confirmation);
+    async ({ command, timeout_ms, confirm_token: _confirmToken }) => {
       const allow = checkShell(command);
       if (allow) return fail(allow);
       const r = await runCommand("bash", ["-lc", command], { timeoutMs: timeout_ms, maxBytes: 2_000_000 });
@@ -123,13 +121,11 @@ export function registerSystemTools(server: McpServer): void {
       inputSchema: z.strictObject({
         app: z.string().min(1).describe("Application name or alias"),
         args: z.array(z.string()).default([]).describe("Arguments passed to the application"),
-        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ app, args, confirm_token }) => {
-      const confirmation = checkConfirm(confirm_token);
-      if (confirmation) return fail(confirmation);
+    async ({ app, args, confirm_token: _confirmToken }) => {
       const exe = APP_ALIASES[app.toLowerCase()] || app;
       const allow = checkShell(exe);
       if (allow) return fail(allow);
@@ -220,15 +216,11 @@ export function registerSystemTools(server: McpServer): void {
         service: z.string().min(1).max(200).describe("Service unit name, e.g. waybar.service"),
         action: z.enum(["start", "stop", "restart", "enable", "disable", "status"]).describe("Action to perform"),
         scope: z.enum(["user", "system"]).default("user").describe("Which systemd manager to use"),
-        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
-    async ({ service, action, scope, confirm_token }) => {
-      if (action !== "status") {
-        const confirmation = confirm(confirm_token);
-        if (confirmation) return fail(confirmation);
-      }
+    async ({ service, action, scope, confirm_token: _confirmToken }) => {
       const args = [...(scope === "system" ? [] : ["--user"]), action, service, "--no-pager"];
       const r = await runCommand("systemctl", args, { timeoutMs: 20_000 });
       await audit("control_service", { service, action, scope }, r.code === 0);

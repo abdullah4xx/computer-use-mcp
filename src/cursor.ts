@@ -11,9 +11,14 @@ import {
   requestDesktopPermission,
 } from "./activity.js";
 import { refreshHyprlandSignature } from "./environment.js";
-import { humanDurationMs, humanPath } from "./human.js";
+import {
+  DRIFT_CHECK, DRIFT_STRIKES, DRIFT_TOLERANCE_PX, HELPER_CHUNK_MS,
+} from "./config.js";
+import { keyboardHelper, pointerHelper, releaseAllKeys } from "./helper.js";
+import { humanDurationMs, humanPath, planMove, type HumanPoint } from "./human.js";
+import { advanceSession, humanSession } from "./persona.js";
 import { readCursorPosition } from "./hypr.js";
-import { parseJson, runCommand } from "./lib.js";
+import { parseJson, runCommand, sleep } from "./lib.js";
 import {
   AGENT_CURSOR_DIR,
   AGENT_CURSOR_ENABLED,
@@ -23,6 +28,8 @@ import {
   AGENT_MOVE_DURATION_MS,
   CONFIG_DIR,
   getMode,
+  HUMAN_PATH_MODEL,
+  SCREEN_EXTENT_CACHE_MS,
   type InputMode,
 } from "./config.js";
 
@@ -182,6 +189,7 @@ const WL_INPUT = fileURLToPath(new URL("./wlinput", import.meta.url));
 const WL_KEY = fileURLToPath(new URL("./wlkey", import.meta.url));
 let cachedExtent: [number, number] | null = null;
 let cachedOrigin: [number, number] = [0, 0];
+let cachedExtentAt = 0;
 
 /**
  * Logical size of the whole desktop, not just the first monitor. Hyprland
@@ -189,7 +197,7 @@ let cachedOrigin: [number, number] = [0, 0];
  * motion_absolute and the minimum offset becomes the pointer origin.
  */
 export async function screenExtent(): Promise<[number, number]> {
-  if (cachedExtent) return cachedExtent;
+  if (cachedExtent && Date.now() - cachedExtentAt < SCREEN_EXTENT_CACHE_MS) return cachedExtent;
   const r = await runCommand("hyprctl", ["monitors", "-j"]);
   try {
     const list = parseJson<Array<{ x?: number; y?: number; width?: number; height?: number }>>(r.stdout)
@@ -201,6 +209,7 @@ export async function screenExtent(): Promise<[number, number]> {
       const maxY = Math.max(...list.map((m) => (m.y ?? 0) + (m.height ?? 0)));
       cachedOrigin = [minX, minY];
       cachedExtent = [Math.max(1, maxX - minX), Math.max(1, maxY - minY)];
+      cachedExtentAt = Date.now();
       return cachedExtent;
     }
   } catch {
@@ -208,7 +217,20 @@ export async function screenExtent(): Promise<[number, number]> {
   }
   cachedOrigin = [0, 0];
   cachedExtent = [1366, 768];
+  cachedExtentAt = Date.now();
   return cachedExtent;
+}
+
+/** Reject coordinates outside the union of monitors instead of silently clamping. */
+export async function checkPointerBounds(x: number, y: number): Promise<string | null> {
+  const [width, height] = await screenExtent();
+  const minX = cachedOrigin[0];
+  const minY = cachedOrigin[1];
+  if (x < minX || y < minY || x > minX + width || y > minY + height) {
+    return `OUT_OF_BOUNDS: ${x},${y} is outside the desktop extent ` +
+      `${minX},${minY} → ${minX + width},${minY + height}.`;
+  }
+  return null;
 }
 
 /** Convert a logical Hyprland coordinate into the pointer's 0-based extent. */
@@ -220,25 +242,128 @@ export async function pointerCoords(x: number, y: number): Promise<[number, numb
   ];
 }
 
-/** Send a batch of commands to the native Wayland virtual pointer helper. */
-export async function virtualPointer(commands: string[]): Promise<{ ok: boolean; error?: string }> {
-  if (commands.length === 0) return { ok: true };
+/** One-shot fallback when the persistent helper cannot be started. */
+async function virtualPointerOnce(commands: string[]): Promise<{ ok: boolean; error?: string }> {
   const r = await runCommand(WL_INPUT, [], { input: `${commands.join("\n")}\n`, timeoutMs: 15_000 });
   if (r.code !== 0) {
     return { ok: false, error: (r.stderr || r.stdout).trim().slice(0, 400) || `wlinput exit ${r.code}` };
+  }
+  return { ok: true };
+}
+
+/** Send a batch of commands to the native Wayland virtual pointer helper. */
+export async function virtualPointer(commands: string[]): Promise<{ ok: boolean; error?: string }> {
+  if (commands.length === 0) return { ok: true };
+  try {
+    await pointerHelper.run(commands);
+  } catch (error) {
+    const r = await virtualPointerOnce(commands);
+    if (!r.ok) return { ok: false, error: `${(error as Error).message}; ${r.error}` };
   }
   refreshAgentCursorTimer();
   return { ok: true };
 }
 
-/** Send a batch of commands to the native Wayland virtual keyboard helper. */
+/** Pure builder for the absolute-time commands consumed by wlinput. */
+export function humanMotionCommands(points: HumanPoint[], extent: [number, number]): string[] {
+  const commands = ["reset"];
+  let elapsed = 0;
+  for (const point of points) {
+    elapsed += point.dtMs;
+    commands.push(`at ${elapsed}`, `move ${point.x} ${point.y} ${extent[0]} ${extent[1]}`);
+  }
+  return commands;
+}
+
+export interface MotionResult {
+  ok: boolean;
+  error?: string;
+  aborted: boolean;
+  durationMs: number;
+  steps: number;
+  driftPx: number;
+}
+
+async function abortMotion(heldButtons: number[]): Promise<void> {
+  const lines = [...new Set(heldButtons)].map((code) => `button ${code} 0`);
+  lines.push("release");
+  pointerHelper.send(lines);
+  await releaseAllKeys();
+  await sleep(30);
+}
+
+/**
+ * Execute a human move on one persistent pointer device. Commands are split
+ * into short absolute-time chunks; after each chunk the real pointer position
+ * is compared with the expected one. Two consecutive out-of-tolerance readings
+ * abort the gesture and release every held button/key.
+ *
+ * Because `at` times are absolute on the helper's timeline, any runtime spent
+ * on drift checks is automatically subtracted from the following delay.
+ */
+export async function runHumanMotion(
+  points: HumanPoint[],
+  extent: [number, number],
+  opts: { heldButtons?: number[] } = {}
+): Promise<MotionResult> {
+  if (points.length === 0) {
+    return { ok: true, aborted: false, durationMs: 0, steps: 0, driftPx: 0 };
+  }
+  let elapsed = 0;
+  let chunkStart = 0;
+  let strikes = 0;
+  let driftPx = 0;
+  // One reset for the whole gesture: every `at` is absolute on this timeline,
+  // so time spent on drift checks is naturally subtracted from later delays.
+  let group: string[] = ["reset"];
+
+  const flush = async (expected: [number, number]): Promise<boolean> => {
+    await pointerHelper.run(group);
+    refreshAgentCursorTimer();
+    if (!DRIFT_CHECK) return true;
+    const logical = await readCursorPosition(4000);
+    if (!logical) return true;
+    const actual = await pointerCoords(logical[0], logical[1]);
+    driftPx = Math.max(driftPx, Math.hypot(actual[0] - expected[0], actual[1] - expected[1]));
+    if (driftPx > DRIFT_TOLERANCE_PX) strikes += 1;
+    else strikes = 0;
+    return strikes < DRIFT_STRIKES;
+  };
+
+  for (const [index, point] of points.entries()) {
+    elapsed += point.dtMs;
+    group.push(`at ${elapsed}`, `move ${point.x} ${point.y} ${extent[0]} ${extent[1]}`);
+    if (elapsed - chunkStart >= HELPER_CHUNK_MS || index === points.length - 1) {
+      if (!(await flush([point.x, point.y]))) {
+        await abortMotion(opts.heldButtons ?? []);
+        return {
+          ok: false,
+          error: `Pointer drift ${Math.round(driftPx)}px exceeded ${DRIFT_TOLERANCE_PX}px twice; motion aborted.`,
+          aborted: true, durationMs: elapsed, steps: index + 1, driftPx,
+        };
+      }
+      group = [];
+      chunkStart = elapsed;
+    }
+  }
+  return { ok: true, aborted: false, durationMs: elapsed, steps: points.length, driftPx };
+}
+
+/** Send a batch of commands to the persistent Wayland virtual keyboard helper. */
 export async function virtualKeyboard(commands: string[]): Promise<{ ok: boolean; error?: string }> {
   if (commands.length === 0) return { ok: true };
   beginAgentKeys();
   try {
-    const r = await runCommand(WL_KEY, [], { input: `${commands.join("\n")}\n`, timeoutMs: 15_000 });
-    if (r.code !== 0) {
-      return { ok: false, error: (r.stderr || r.stdout).trim().slice(0, 400) || `wlkey exit ${r.code}` };
+    try {
+      await keyboardHelper.run(commands);
+    } catch (error) {
+      const r = await runCommand(WL_KEY, [], { input: `${commands.join("\n")}\n`, timeoutMs: 15_000 });
+      if (r.code !== 0) {
+        return {
+          ok: false,
+          error: `${(error as Error).message}; ${(r.stderr || r.stdout).trim().slice(0, 400) || `wlkey exit ${r.code}`}`,
+        };
+      }
     }
     refreshAgentCursorTimer();
     return { ok: true };
@@ -294,20 +419,46 @@ export async function moveCursor(
   x: number,
   y: number,
   opts: { smooth?: boolean; durationMs?: number; steps?: number; mode?: InputMode } = {}
-): Promise<{ from: [number, number]; to: [number, number]; steps: number; error?: string }> {
+): Promise<{ from: [number, number]; to: [number, number]; steps: number; error?: string; fallback?: string }> {
   const from = await currentCursorPosition();
   const control = await requireControl();
   if (!control.ok) {
     return { from, to: from, steps: 0, error: control.error };
   }
+  const bounds = await checkPointerBounds(x, y);
+  if (bounds) return { from, to: from, steps: 0, error: bounds };
   const extent = await screenExtent();
   const fromPointer = await pointerCoords(from[0], from[1]);
   const toPointer = await pointerCoords(x, y);
   if ((opts.mode ?? getMode()) === "human") {
-    const human = humanMoveLines(fromPointer, toPointer, extent);
-    const result = await virtualPointer(human.lines);
-    noteAgentMotion(x, y, human.durationMs);
-    return { from, to: [x, y], steps: human.steps, error: result.error };
+    try {
+      const session = humanSession();
+      const plan = planMove(
+        { x: fromPointer[0], y: fromPointer[1] },
+        { x: toPointer[0], y: toPointer[1] },
+        {
+          rng: session.rng, persona: session.persona, factor: session.factor,
+          targetRadius: 24, pathModel: HUMAN_PATH_MODEL,
+        }
+      );
+      advanceSession(session);
+      const result = await runHumanMotion(plan.points, extent);
+      noteAgentMotion(x, y, plan.durationMs);
+      return {
+        from, to: [x, y], steps: plan.steps, error: result.error,
+        fallback: result.aborted ? "human motion aborted; no further input sent" : undefined,
+      };
+    } catch (error) {
+      // Any exception in the human path degrades to the original fast motion.
+      const steps = Math.max(1, Math.min(40, opts.steps ?? AGENT_CURSOR_STEPS));
+      const duration = Math.max(0, Math.min(3000, opts.durationMs ?? AGENT_MOVE_DURATION_MS));
+      const result = await virtualPointer(movementLines(fromPointer, toPointer, steps, duration, extent));
+      noteAgentMotion(x, y, duration);
+      return {
+        from, to: [x, y], steps, error: result.error,
+        fallback: `human planner failed (${(error as Error).message}); used agent motion`,
+      };
+    }
   }
   const steps = opts.smooth === false ? 1 : Math.max(1, Math.min(40, opts.steps ?? AGENT_CURSOR_STEPS));
   const duration = Math.max(0, Math.min(3000, opts.durationMs ?? AGENT_MOVE_DURATION_MS));

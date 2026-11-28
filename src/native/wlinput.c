@@ -5,12 +5,20 @@
 //   button CODE STATE       BTN code (272 left, 273 right, 274 middle), 1=down 0=up
 //   axis AXIS STEPS         scroll; AXIS 0=vertical, 1=horizontal
 //   sleep MS                pause between events
+//   reset                   start an absolute schedule at the current time
+//   at MS                   run the next event at MS ms on that schedule
+//   sync                    reply "ok" after all preceding events (drift checks)
+//   release                 release every mouse button (abort path)
+// Absolute `at` times avoid accumulating sleep drift; if a chunk runs late,
+// later events fire immediately instead of delaying the whole gesture.
 #include <errno.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <wayland-client.h>
 
 #include "../../protocol/wlr-virtual-pointer-unstable-v1-client.h"
@@ -19,6 +27,9 @@ static struct wl_display *g_display;
 static struct zwlr_virtual_pointer_manager_v1 *g_manager;
 static struct zwlr_virtual_pointer_v1 *g_pointer;
 static struct wl_seat *g_seat;
+static uint32_t g_base_ms = 0;
+static uint32_t g_at_ms = 0;
+static int g_at_set = 0;
 
 static uint32_t now_ms(void) {
   struct timespec ts;
@@ -50,6 +61,35 @@ static int fail(const char *message) {
   return -1;
 }
 
+/** Wait (in 1ms slices) until the absolute schedule reaches the deadline. */
+static void wait_until(uint32_t target) {
+  while ((int32_t)(target - now_ms()) > 0) {
+    struct timespec ts = { 0, 1'000'000L };
+    nanosleep(&ts, NULL);
+  }
+}
+
+static void schedule_event(void) {
+  if (!g_at_set) return;
+  uint32_t target = g_base_ms ? g_base_ms + g_at_ms : now_ms() + g_at_ms;
+  wait_until(target);
+  g_at_set = 0;
+}
+
+static void release_buttons(void) {
+  for (uint32_t code = 272; code <= 274; code++) {
+    zwlr_virtual_pointer_v1_button(g_pointer, now_ms(), code, 0);
+    zwlr_virtual_pointer_v1_frame(g_pointer);
+  }
+  wl_display_flush(g_display);
+}
+
+static void on_term(int signum) {
+  (void)signum;
+  release_buttons();
+  _exit(0);
+}
+
 static int handle(const char *line) {
   char buf[512];
   char *save = NULL;
@@ -68,12 +108,14 @@ static int handle(const char *line) {
     uint32_t w = (uint32_t)strtoul(ws, NULL, 10);
     uint32_t h = (uint32_t)strtoul(hs, NULL, 10);
     if (!w || !h) return fail("move extent must be positive");
+    schedule_event();
     zwlr_virtual_pointer_v1_motion_absolute(g_pointer, now_ms(), x, y, w, h);
     zwlr_virtual_pointer_v1_frame(g_pointer);
   } else if (strcmp(op, "motion") == 0) {
     char *dxs = strtok_r(NULL, " \t", &save);
     char *dys = strtok_r(NULL, " \t", &save);
     if (!dxs || !dys) return fail("motion needs dx dy");
+    schedule_event();
     zwlr_virtual_pointer_v1_motion(g_pointer, now_ms(),
                                    wl_fixed_from_double(strtod(dxs, NULL)),
                                    wl_fixed_from_double(strtod(dys, NULL)));
@@ -84,6 +126,7 @@ static int handle(const char *line) {
     if (!bs || !ss) return fail("button needs code state");
     uint32_t button = (uint32_t)strtoul(bs, NULL, 10);
     uint32_t state = (uint32_t)strtoul(ss, NULL, 10);
+    schedule_event();
     zwlr_virtual_pointer_v1_button(g_pointer, now_ms(), button, state);
     zwlr_virtual_pointer_v1_frame(g_pointer);
   } else if (strcmp(op, "axis") == 0) {
@@ -93,6 +136,7 @@ static int handle(const char *line) {
     uint32_t axis = (uint32_t)strtoul(as, NULL, 10);
     int steps = (int)strtol(ns, NULL, 10);
     if (axis > 1) return fail("axis must be 0 (vertical) or 1 (horizontal)");
+    schedule_event();
     wl_fixed_t value = wl_fixed_from_double(steps * 16.0);
     zwlr_virtual_pointer_v1_axis_source(g_pointer, 0); // wheel
     zwlr_virtual_pointer_v1_axis(g_pointer, now_ms(), axis, value);
@@ -106,6 +150,22 @@ static int handle(const char *line) {
     if (milliseconds < 0 || milliseconds > 30000) return fail("invalid sleep duration");
     struct timespec ts = { milliseconds / 1000, (milliseconds % 1000) * 1'000'000L };
     nanosleep(&ts, NULL);
+  } else if (strcmp(op, "reset") == 0) {
+    g_base_ms = now_ms();
+    g_at_set = 0;
+  } else if (strcmp(op, "at") == 0) {
+    char *ms = strtok_r(NULL, " \t", &save);
+    if (!ms) return fail("at needs milliseconds");
+    long value = strtol(ms, NULL, 10);
+    if (value < 0 || value > 30000) return fail("invalid at duration");
+    g_at_ms = (uint32_t)value;
+    g_at_set = 1;
+  } else if (strcmp(op, "sync") == 0) {
+    wl_display_flush(g_display);
+    printf("ok\n");
+    fflush(stdout);
+  } else if (strcmp(op, "release") == 0) {
+    release_buttons();
   } else {
     fprintf(stderr, "unknown command: %s\n", op);
     return -1;
@@ -114,6 +174,8 @@ static int handle(const char *line) {
 }
 
 int main(void) {
+  signal(SIGTERM, on_term);
+  signal(SIGINT, on_term);
   g_display = wl_display_connect(NULL);
   if (!g_display) return fail("could not connect to Wayland display");
 
@@ -130,6 +192,8 @@ int main(void) {
   char line[512];
   while (fgets(line, sizeof(line), stdin)) {
     if (handle(line) != 0) return 1;
+    // Schedule times are meaningless if events stay in the client buffer.
+    wl_display_flush(g_display);
   }
 
   if (wl_display_roundtrip(g_display) < 0) return fail("Wayland display error");

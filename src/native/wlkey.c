@@ -208,6 +208,23 @@ static int handle(const char *line) {
     nanosleep(&ts, NULL);
     return key_event(name, 0);
   }
+  if (strcmp(op, "release") == 0) {
+    xkb_keycode_t held[128];
+    size_t count = g_held_count;
+    memcpy(held, g_held, count * sizeof(held[0]));
+    for (size_t i = 0; i < count; i++) {
+      zwp_virtual_keyboard_v1_key(g_keyboard, now_ms(), held[i], 0);
+    }
+    g_held_count = 0;
+    recompute_mods();
+    return 0;
+  }
+  if (strcmp(op, "sync") == 0) {
+    wl_display_flush(g_display);
+    printf("ok\n");
+    fflush(stdout);
+    return 0;
+  }
   if (strcmp(op, "sleep") == 0) {
     char *ms = strtok_r(NULL, " \t\r\n", &save);
     if (!ms) return fail("sleep needs milliseconds");
