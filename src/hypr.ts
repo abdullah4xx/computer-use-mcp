@@ -49,3 +49,9 @@ export function parseCursorPosition(text: string): [number, number] | null {
   const nums = text.trim().split(/[\s,]+/).map(Number).filter(Number.isFinite);
   return nums.length >= 2 ? [nums[0]!, nums[1]!] : null;
 }
+
+/** Read and parse the current logical cursor position. */
+export async function readCursorPosition(timeoutMs?: number): Promise<[number, number] | null> {
+  const r = await runCommand("hyprctl", ["cursorpos"], timeoutMs === undefined ? {} : { timeoutMs });
+  return parseCursorPosition(r.stdout);
+}

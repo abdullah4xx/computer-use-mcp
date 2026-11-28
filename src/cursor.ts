@@ -12,7 +12,7 @@ import {
   waitForUserIdle,
   withinAgentBurst,
 } from "./activity.js";
-import { parseCursorPosition } from "./hypr.js";
+import { readCursorPosition } from "./hypr.js";
 import { parseJson, runCommand } from "./lib.js";
 import { refreshAppIdleTimer } from "./session.js";
 import {
@@ -227,8 +227,7 @@ export function movementLines(
 }
 
 export async function currentCursorPosition(): Promise<[number, number]> {
-  const r = await runCommand("hyprctl", ["cursorpos"]);
-  return parseCursorPosition(r.stdout) ?? [0, 0];
+  return (await readCursorPosition()) ?? [0, 0];
 }
 
 export async function moveCursor(
