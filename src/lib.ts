@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
+import { refreshHyprlandSignature } from "./environment.js";
 
 export const CHARACTER_LIMIT = 25_000;
 
@@ -32,6 +33,9 @@ export function runCommand(cmd: string, args: string[] = [], opts: CmdOptions = 
 
 export function runRaw(cmd: string, args: string[] = [], opts: CmdOptions = {}): Promise<RawResult> {
   return new Promise((resolve, reject) => {
+    // hyprctl talks to a per-session socket; refresh its signature on every call
+    // so an agent process started before a compositor restart keeps working.
+    if (cmd === "hyprctl") refreshHyprlandSignature();
     const child = spawn(cmd, args, {
       env: { ...process.env, ...opts.env },
       stdio: ["pipe", "pipe", "pipe"],

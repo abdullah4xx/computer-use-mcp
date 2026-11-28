@@ -339,8 +339,8 @@ export function registerInputTools(server: McpServer): void {
           // wl-copy forks asynchronously; wait until the selection actually changes
           // before sending the paste shortcut, otherwise the old clipboard is pasted.
           let clipboardReady = false;
-          for (let attempt = 0; attempt < 12; attempt++) {
-            await sleep(80);
+          for (let attempt = 0; attempt < 20; attempt++) {
+            await sleep(30);
             const current = await runCommand("wl-paste", ["--no-newline"]);
             if (current.stdout === unicodeBuffer) {
               clipboardReady = true;

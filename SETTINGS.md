@@ -23,8 +23,10 @@ running `node dist/index.js`.
 | `COMPUTER_USE_PASTE_MODIFIERS` | `ctrl` | Paste shortcut for non-Latin text. Use `ctrl shift` for kitty/terminals. |
 | `COMPUTER_USE_PERMISSION_NOTIFY` | `1` | Show the black-text 30-second notification before input. |
 | `COMPUTER_USE_OCR_LANGUAGE` | `eng` | Default language for `ocr_screen`; set `ara` after installing `tesseract-data-ara`. |
+| `COMPUTER_USE_OCR_THREAD_LIMIT` | `1` | Tesseract OpenMP threads; one thread avoids a ~4s startup penalty on this desktop. |
 | `COMPUTER_USE_CURSOR_STEPS` | `14` | Number of visible mouse animation steps. |
 | `COMPUTER_USE_CURSOR_IDLE_MS` | `8000` | Time after the last input before the red cursor reverts; refreshed on every input event. |
+| `COMPUTER_USE_AGENT_BURST_MS` | `8000` | Consecutive tool calls inside this window skip the idle wait and permission notice so input stays fast. |
 | `COMPUTER_USE_AGENT_CURSOR` | `1` | Use the red agent cursor theme while controlling. |
 
 ## Session

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { audit, OCR_LANGUAGE, pathAllowed } from "../config.js";
+import { audit, OCR_LANGUAGE, OCR_THREAD_LIMIT, pathAllowed } from "../config.js";
 import { fail, imageResult, markdownTable, parseJson, runRaw, runCommand, textResult, truncate } from "../lib.js";
 
 interface Monitor {
@@ -176,7 +176,10 @@ export function registerScreenTools(server: McpServer): void {
         const buffer = await capture({ region, format: "png", scale: 1 });
         const temp = join(tmpdir(), `computer-use-ocr-${Date.now()}.png`);
         await writeFile(temp, buffer);
-        const r = await runCommand("tesseract", [temp, "stdout", "-l", language], { timeoutMs: 30_000 });
+        const r = await runCommand("tesseract", [temp, "stdout", "-l", language], {
+          timeoutMs: 30_000,
+          env: { OMP_THREAD_LIMIT: OCR_THREAD_LIMIT },
+        });
         await audit("ocr_screen", { region, language, bytes: buffer.length });
         if (r.code !== 0) return fail(r.stderr.trim() || `tesseract exit ${r.code}`);
         return textResult(truncate(r.stdout.trim() || "(no text detected)"));

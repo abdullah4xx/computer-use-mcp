@@ -2,6 +2,7 @@ import { rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  AGENT_BURST_MS,
   PERMISSION_NOTIFY_ENABLED,
   USER_IDLE_MAX_WAIT_MS,
   USER_IDLE_MS,
@@ -31,6 +32,7 @@ let mouseSuppressUntil = 0;
 let lastKeyMtime = 0;
 let lastKeyAt = 0;
 let permissionNotified = false;
+let lastAgentActivityAt = 0;
 
 function luaString(s: string): string {
   return JSON.stringify(s);
@@ -159,7 +161,18 @@ export async function requestDesktopPermission(): Promise<boolean> {
   return true;
 }
 
-/** Allow the next agent burst to ask again. */
+/** Mark the start (or continuation) of an agent input burst. */
+export function noteAgentInput(): void {
+  lastAgentActivityAt = Date.now();
+}
+
+/** True while consecutive tool calls belong to the same agent burst. */
+export function withinAgentBurst(): boolean {
+  return Date.now() - lastAgentActivityAt < AGENT_BURST_MS;
+}
+
+/** Allow the next agent burst to wait for the user and ask again. */
 export function resetPermission(): void {
   permissionNotified = false;
+  lastAgentActivityAt = 0;
 }

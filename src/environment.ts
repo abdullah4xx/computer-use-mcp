@@ -24,19 +24,30 @@ if (!env.DISPLAY) {
   if (sockets.length) env.DISPLAY = `:${sockets[0]!.slice(1)}`;
   else if (existsSync(join(runtimeDir, "wayland-1"))) env.DISPLAY = ":1";
 }
-if (!env.HYPRLAND_INSTANCE_SIGNATURE) {
+/**
+ * Always select the newest live Hyprland socket. The host environment can carry
+ * a signature from an earlier session, and a long-running MCP process must also
+ * survive a compositor restart without reopening or replacing the session.
+ */
+export function refreshHyprlandSignature(): string | undefined {
   const hyprRoot = join(runtimeDir, "hypr");
-  const found = existsSync(hyprRoot)
-    ? readdirSync(hyprRoot)
-        .filter((name) => existsSync(join(hyprRoot, name, ".socket.sock")))
-        .sort((a, b) => {
-          const ta = statSync(join(hyprRoot, a, ".socket.sock")).mtimeMs;
-          const tb = statSync(join(hyprRoot, b, ".socket.sock")).mtimeMs;
-          return tb - ta;
-        })[0]
-    : undefined;
-  if (found) env.HYPRLAND_INSTANCE_SIGNATURE = found;
+  if (!existsSync(hyprRoot)) return undefined;
+  const candidates = readdirSync(hyprRoot)
+    .map((name) => {
+      const socket = join(hyprRoot, name, ".socket.sock");
+      try {
+        return { name, mtime: statSync(socket).mtimeMs };
+      } catch {
+        return null; // socket disappeared while compositor was restarting
+      }
+    })
+    .filter((item): item is { name: string; mtime: number } => item !== null)
+    .sort((a, b) => b.mtime - a.mtime);
+  const found = candidates[0]?.name;
+  if (found && found !== env.HYPRLAND_INSTANCE_SIGNATURE) env.HYPRLAND_INSTANCE_SIGNATURE = found;
+  return found || env.HYPRLAND_INSTANCE_SIGNATURE;
 }
+refreshHyprlandSignature();
 if (!env.PULSE_SERVER && existsSync(join(runtimeDir, "pulse", "native"))) {
   env.PULSE_SERVER = `unix:${join(runtimeDir, "pulse", "native")}`;
 }

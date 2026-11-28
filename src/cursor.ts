@@ -2,7 +2,16 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beginAgentKeys, endAgentKeys, noteAgentMotion, requestDesktopPermission, waitForUserIdle } from "./activity.js";
+import {
+  beginAgentKeys,
+  endAgentKeys,
+  noteAgentInput,
+  noteAgentMotion,
+  requestDesktopPermission,
+  resetPermission,
+  waitForUserIdle,
+  withinAgentBurst,
+} from "./activity.js";
 import { noteAgentActivity } from "./session.js";
 import { parseJson, runCommand, sleep } from "./lib.js";
 import {
@@ -87,10 +96,14 @@ async function currentTheme(): Promise<string> {
 }
 
 export async function activateAgentCursor(): Promise<void> {
-  // Let the user finish typing / moving the mouse, and announce the takeover.
-  await waitForUserIdle();
-  await requestDesktopPermission();
+  // Only the first call in a burst waits for the user and shows the notice.
+  // Later calls in the same burst stay instant so typing/clicking feels fluid.
+  if (!withinAgentBurst()) {
+    await waitForUserIdle();
+    await requestDesktopPermission();
+  }
   noteAgentActivity();
+  noteAgentInput();
   if (!enabled || !existsSync(AGENT_CURSOR_DIR)) return;
   if (!active) {
     const found = await currentTheme();
@@ -125,6 +138,7 @@ export async function restoreAgentCursor(): Promise<void> {
   active = false;
   originalTheme = null;
   clearCursorState();
+  resetPermission();
 }
 
 export async function setAgentCursorEnabled(value: boolean): Promise<void> {
