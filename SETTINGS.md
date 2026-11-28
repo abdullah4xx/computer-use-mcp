@@ -22,6 +22,7 @@ running `node dist/index.js`.
 | `COMPUTER_USE_USER_IDLE_MAX_WAIT_MS` | `8000` | Maximum time to wait for the user to become idle. |
 | `COMPUTER_USE_PASTE_MODIFIERS` | `ctrl` | Paste shortcut for non-Latin text. Use `ctrl shift` for kitty/terminals. |
 | `COMPUTER_USE_PERMISSION_NOTIFY` | `1` | Show the black-text 30-second notification before input. |
+| `COMPUTER_USE_OCR_LANGUAGE` | `eng` | Default language for `ocr_screen`; set `ara` after installing `tesseract-data-ara`. |
 | `COMPUTER_USE_CURSOR_STEPS` | `14` | Number of visible mouse animation steps. |
 | `COMPUTER_USE_AGENT_CURSOR` | `1` | Use the red agent cursor theme while controlling. |
 
@@ -35,6 +36,8 @@ running `node dist/index.js`.
 
 ## Arabic OCR
 
-Arabic OCR needs the Tesseract language data package `tesseract-ocr-ara`.
-The server does not install packages by itself. Install it with sudo, then the
-existing `ocr_screen` tool can request `ara` if it is present in `tesseract --list-langs`.
+Arabic OCR needs the Tesseract language data package. On Arch Linux install
+`tesseract-data-ara` with sudo; on Debian/Ubuntu the equivalent is
+`tesseract-ocr-ara`. The server does not install packages by itself. After
+installation, `tesseract --list-langs` should include `ara`, and `ocr_screen`
+can request `language: "ara"` (or set `COMPUTER_USE_OCR_LANGUAGE=ara`).

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { audit, pathAllowed } from "../config.js";
+import { audit, OCR_LANGUAGE, pathAllowed } from "../config.js";
 import { fail, imageResult, markdownTable, parseJson, runRaw, runCommand, textResult, truncate } from "../lib.js";
 
 interface Monitor {
@@ -157,7 +157,8 @@ export function registerScreenTools(server: McpServer): void {
     {
       title: "Read text on screen",
       description:
-        "Run OCR on a screenshot and return the detected text. Available languages: eng, afr, osd. " +
+        "Run OCR on a screenshot and return the detected text. Available languages depend on installed " +
+        "Tesseract data (eng, afr, ara, osd). " +
         "Example: ocr_screen({region: {x: 0, y: 0, width: 1366, height: 768}}).",
       inputSchema: z.strictObject({
         region: z.strictObject({
@@ -166,7 +167,7 @@ export function registerScreenTools(server: McpServer): void {
           width: z.number().int().min(1).describe("Region width"),
           height: z.number().int().min(1).describe("Region height"),
         }).optional().describe("Optional region to OCR"),
-        language: z.string().min(2).default("eng").describe("Tesseract language code"),
+        language: z.string().min(2).default(OCR_LANGUAGE).describe("Tesseract language code"),
       }),
       annotations: { readOnlyHint: true },
     },

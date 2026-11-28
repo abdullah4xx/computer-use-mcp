@@ -25,6 +25,6 @@ recorded in `~/editagent`.
 
 - The agent cursor uses the installed red Hyprcursor variant with the same shape as
   the user's dark theme, and restores the original theme automatically.
-- Arabic OCR requires `tesseract-ocr-ara` to be installed on the system.
+- Arabic OCR requires `tesseract-data-ara` on Arch Linux (`tesseract-ocr-ara` on Debian/Ubuntu).
 - Destructive shell/service actions require `confirm_token` when
   `COMPUTER_USE_REQUIRE_CONFIRM=1`.

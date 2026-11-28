@@ -56,6 +56,8 @@ export const AGENT_CURSOR_IDLE_MS = Number(process.env.COMPUTER_USE_CURSOR_IDLE_
 export const AGENT_CURSOR_STEPS = Math.max(2, Math.min(40, Number(process.env.COMPUTER_USE_CURSOR_STEPS || 14)));
 /** Modifiers used to paste non-Latin text; terminals usually need "ctrl shift". */
 export const PASTE_MODIFIERS = process.env.COMPUTER_USE_PASTE_MODIFIERS || "ctrl";
+/** Default OCR language; Arabic works when `tesseract-data-ara` is installed. */
+export const OCR_LANGUAGE = process.env.COMPUTER_USE_OCR_LANGUAGE || "eng";
 
 /** Wait until the user has stopped moving/clicking/typing before taking control. */
 export const USER_IDLE_MS = Math.max(150, Number(process.env.COMPUTER_USE_USER_IDLE_MS || 900));
