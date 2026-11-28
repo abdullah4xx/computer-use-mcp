@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { audit } from "../config.js";
-import { fail, markdownTable, runCommand, textResult, truncate } from "../lib.js";
+import { fail, runCommand, textResult, truncate } from "../lib.js";
 
 function parsePercent(raw: string): number | null {
   const match = raw.match(/(\d+)%/);

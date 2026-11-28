@@ -1,8 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { audit, checkConfirm } from "../config.js";
-import { activateAgentCursor, hyprEval } from "../cursor.js";
-import { fail, luaString, markdownTable, parseJson, runCommand, sleep, textResult, truncate } from "../lib.js";
+import { activateAgentCursor } from "../cursor.js";
+import { hyprEval, luaString } from "../hypr.js";
+import { fail, markdownTable, parseJson, runCommand, sleep, textResult, truncate } from "../lib.js";
 
 interface HyprWindow {
   address: string;

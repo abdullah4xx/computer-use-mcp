@@ -1,4 +1,5 @@
 import { AGENT_APP_IDLE_MS, AGENT_CLOSE_APPS, audit } from "./config.js";
+import { hyprEval, luaString } from "./hypr.js";
 import { parseJson, runCommand, sleep } from "./lib.js";
 
 /** Apps launched by the agent, so they can be closed when the burst ends. */
@@ -7,19 +8,8 @@ interface TrackedApp { pid: number; name: string }
 const tracked: TrackedApp[] = [];
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
-async function hyprEval(lua: string): Promise<{ ok: boolean; error?: string }> {
-  const r = await runCommand("hyprctl", ["eval", lua], { timeoutMs: 8000 });
-  if (r.code !== 0) return { ok: false, error: (r.stderr || r.stdout).trim().slice(0, 300) };
-  const out = (r.stdout + r.stderr).trim();
-  return out === "ok" ? { ok: true } : { ok: false, error: out.slice(0, 300) };
-}
-
-function luaString(s: string): string {
-  return JSON.stringify(s);
-}
-
 /** Report agent activity so the auto-close countdown starts over. */
-export function noteAgentActivity(): void {
+export function refreshAppIdleTimer(): void {
   if (!AGENT_CLOSE_APPS || tracked.length === 0 || !idleTimer) return;
   idleTimer.refresh();
 }
@@ -60,8 +50,8 @@ export async function closeTrackedApps(): Promise<{ closed: string[]; failed: st
       }
       for (const w of wins) {
         const addr = /^0x[0-9a-f]+$/i.test(w.address) ? `address:${w.address.toLowerCase()}` : null;
-        if (addr) await hyprEval(`hl.dispatch(hl.dsp.focus({window = ${luaString(addr)}}))`);
-        const r = await hyprEval("hl.dispatch(hl.dsp.window.close())");
+        if (addr) await hyprEval(`hl.dispatch(hl.dsp.focus({window = ${luaString(addr)}}))`, 300);
+        const r = await hyprEval("hl.dispatch(hl.dsp.window.close())", 300);
         if (r.ok) closed.push(`${app.name} (${w.title || w.class || addr || app.pid})`);
         else failed.push(`${app.name}: ${r.error || "close failed"}`);
         await sleep(120);

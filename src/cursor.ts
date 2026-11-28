@@ -5,15 +5,16 @@ import { fileURLToPath } from "node:url";
 import {
   beginAgentKeys,
   endAgentKeys,
-  noteAgentInput,
+  markAgentBurstInput,
   noteAgentMotion,
   requestDesktopPermission,
   resetPermission,
   waitForUserIdle,
   withinAgentBurst,
 } from "./activity.js";
-import { noteAgentActivity } from "./session.js";
-import { parseJson, runCommand, sleep } from "./lib.js";
+import { parseCursorPosition } from "./hypr.js";
+import { parseJson, runCommand } from "./lib.js";
+import { refreshAppIdleTimer } from "./session.js";
 import {
   AGENT_CURSOR_DIR,
   AGENT_CURSOR_ENABLED,
@@ -102,8 +103,8 @@ export async function activateAgentCursor(): Promise<void> {
     await waitForUserIdle();
     await requestDesktopPermission();
   }
-  noteAgentActivity();
-  noteAgentInput();
+  refreshAppIdleTimer();
+  markAgentBurstInput();
   if (!enabled || !existsSync(AGENT_CURSOR_DIR)) return;
   if (!active) {
     const found = await currentTheme();
@@ -225,20 +226,9 @@ export function movementLines(
   return lines;
 }
 
-export async function hyprEval(lua: string): Promise<{ ok: boolean; error?: string }> {
-  const r = await runCommand("hyprctl", ["eval", lua], { timeoutMs: 8000 });
-  if (r.code !== 0) return { ok: false, error: (r.stderr || r.stdout).trim().slice(0, 400) || `exit ${r.code}` };
-  // hyprctl eval prints exactly "ok" for a successful dispatch; warnings and Lua errors
-  // are also written to stdout, so checking only for the word "error" misses failures.
-  const output = (r.stdout + r.stderr).trim();
-  if (output !== "ok") return { ok: false, error: output.slice(0, 400) || `exit ${r.code}` };
-  return { ok: true };
-}
-
 export async function currentCursorPosition(): Promise<[number, number]> {
   const r = await runCommand("hyprctl", ["cursorpos"]);
-  const nums = r.stdout.trim().split(/[\s,]+/).map(Number).filter(Number.isFinite);
-  return nums.length >= 2 ? [nums[0]!, nums[1]!] : [0, 0];
+  return parseCursorPosition(r.stdout) ?? [0, 0];
 }
 
 export async function moveCursor(

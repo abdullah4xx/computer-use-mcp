@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { homedir } from "node:os";
 import { refreshHyprlandSignature } from "./environment.js";
 
 export const CHARACTER_LIMIT = 25_000;
@@ -118,27 +117,6 @@ export function parseJson<T = any>(raw: string): T {
   const start = trimmed.search(/[\[{]/);
   if (start < 0) throw new Error(`Expected JSON but got: ${trimmed.slice(0, 200)}`);
   return JSON.parse(trimmed.slice(start)) as T;
-}
-
-export function luaString(s: string): string {
-  let out = '"';
-  for (const ch of s) {
-    const cp = ch.codePointAt(0) ?? 0;
-    if (ch === "\\") out += "\\\\";
-    else if (ch === '"') out += '\\"';
-    else if (ch === "\n") out += "\\n";
-    else if (ch === "\r") out += "\\r";
-    else if (ch === "\t") out += "\\t";
-    else if (cp < 32) out += "\\" + String(cp).padStart(3, "0");
-    else out += ch;
-  }
-  return out + '"';
-}
-
-export function expandHome(p: string): string {
-  if (p === "~") return homedir();
-  if (p.startsWith("~/")) return homedir() + p.slice(1);
-  return p;
 }
 
 export function cmdError(r: CmdResult | RawResult, label: string): string | null {

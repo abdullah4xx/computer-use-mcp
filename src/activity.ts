@@ -8,6 +8,7 @@ import {
   USER_IDLE_MS,
   audit,
 } from "./config.js";
+import { luaString, parseCursorPosition } from "./hypr.js";
 import { runCommand, sleep } from "./lib.js";
 
 /**
@@ -33,10 +34,6 @@ let lastKeyMtime = 0;
 let lastKeyAt = 0;
 let permissionNotified = false;
 let lastAgentActivityAt = 0;
-
-function luaString(s: string): string {
-  return JSON.stringify(s);
-}
 
 /** Install the keyboard hook once per compositor lifetime. */
 export async function ensureActivityHooks(): Promise<void> {
@@ -88,9 +85,8 @@ export function noteAgentKeys(durationMs = 300): void {
 
 async function sampleMouse(): Promise<void> {
   const r = await runCommand("hyprctl", ["cursorpos"], { timeoutMs: 4000 });
-  const nums = r.stdout.trim().split(/[\s,]+/).map(Number).filter(Number.isFinite);
-  if (nums.length < 2) return;
-  const pos: [number, number] = [nums[0]!, nums[1]!];
+  const pos = parseCursorPosition(r.stdout);
+  if (!pos) return;
   if (lastMouse && Date.now() > mouseSuppressUntil && (pos[0] !== lastMouse[0] || pos[1] !== lastMouse[1])) {
     lastUserMoveAt = Date.now();
   }
@@ -162,7 +158,7 @@ export async function requestDesktopPermission(): Promise<boolean> {
 }
 
 /** Mark the start (or continuation) of an agent input burst. */
-export function noteAgentInput(): void {
+export function markAgentBurstInput(): void {
   lastAgentActivityAt = Date.now();
 }
 
