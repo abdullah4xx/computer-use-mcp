@@ -5,6 +5,7 @@ import {
   AGENT_MOVE_DURATION_MS,
   audit,
   PASTE_MODIFIERS,
+  TYPE_GAP_MS,
   USER_IDLE_MAX_WAIT_MS,
   USER_IDLE_MS,
 } from "../config.js";
@@ -53,6 +54,14 @@ const KEY_ALIASES: Record<string, string> = {
   print: "KEY_PRINT", pause: "KEY_PAUSE", menu: "KEY_MENU",
 };
 
+/** Unshifted punctuation that shares a key with a shifted symbol. */
+const PLAIN_SYMBOLS: Record<string, string> = {
+  ".": "KEY_DOT", ",": "KEY_COMMA", "-": "KEY_MINUS", "=": "KEY_EQUAL",
+  ";": "KEY_SEMICOLON", "'": "KEY_APOSTROPHE", "[": "KEY_LEFTBRACE",
+  "]": "KEY_RIGHTBRACE", "\\": "KEY_BACKSLASH", "`": "KEY_GRAVE",
+  "/": "KEY_SLASH",
+};
+
 /** Shifted punctuation: character -> unshifted key plus SHIFT modifier. */
 const SYMBOL_SPECS: Record<string, { key: string; mods: string }> = {
   "!": { key: "KEY_1", mods: "SHIFT" }, "@": { key: "KEY_2", mods: "SHIFT" },
@@ -86,13 +95,14 @@ function hyprMod(key: string): string {
   return "";
 }
 
-function charSpec(ch: string): { key: string; mods: string } {
+export function charSpec(ch: string): { key: string; mods: string } {
   if (ch === " ") return { key: "KEY_SPACE", mods: "" };
   if (ch === "\n") return { key: "KEY_ENTER", mods: "" };
   if (ch === "\t") return { key: "KEY_TAB", mods: "" };
   if (/^[a-z]$/.test(ch)) return { key: `KEY_${ch.toUpperCase()}`, mods: "" };
   if (/^[A-Z]$/.test(ch)) return { key: `KEY_${ch}`, mods: "SHIFT" };
   if (/^[0-9]$/.test(ch)) return { key: `KEY_${ch}`, mods: "" };
+  if (PLAIN_SYMBOLS[ch]) return { key: PLAIN_SYMBOLS[ch]!, mods: "" };
   if (SYMBOL_SPECS[ch]) return SYMBOL_SPECS[ch]!;
   return { key: "", mods: "" };
 }
@@ -110,9 +120,10 @@ function modDowns(mods: string): string[] {
 }
 
 /** Build wlkey commands that physically press and release each key. */
-function keyCommands(specs: Array<{ key: string; mods: string }>, holdMs = 0): string[] {
+function keyCommands(specs: Array<{ key: string; mods: string }>, holdMs = 0, gapMs = 0): string[] {
   const lines: string[] = [];
-  for (const spec of specs) {
+  for (const [index, spec] of specs.entries()) {
+    if (index > 0 && gapMs > 0) lines.push(`sleep ${gapMs}`);
     const downs = modDowns(spec.mods);
     lines.push(...downs);
     if (holdMs > 0) {
@@ -332,7 +343,7 @@ export function registerInputTools(server: McpServer): void {
 
         const flushBuffer = async () => {
           if (buffer.length === 0) return;
-          const r = await virtualKeyboard(keyCommands(buffer));
+          const r = await virtualKeyboard(keyCommands(buffer, 0, TYPE_GAP_MS));
           if (!r.ok) errors.push(r.error || "typing batch failed");
           else typed += buffer.length;
           buffer = [];
@@ -371,6 +382,9 @@ export function registerInputTools(server: McpServer): void {
         for (const ch of text) {
           const spec = charSpec(ch);
           if (spec.key) {
+            // Paste any pending unmapped characters before continuing, otherwise
+            // mixed text such as "www.youtube.com" ends up with dots at the end.
+            if (unicodeBuffer) await flushUnicode();
             buffer.push(spec);
             if (buffer.length >= chunk_size) await flushBuffer();
           } else {

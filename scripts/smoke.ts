@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { charSpec } from "../src/tools/input.js";
 
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -24,6 +25,14 @@ const checks: Array<[string, Record<string, unknown>]> = [
 ];
 
 let failed = 0;
+const unmapped = Array.from({ length: 0x5f }, (_, i) => String.fromCharCode(0x20 + i))
+  .filter((ch) => !charSpec(ch).key);
+if (unmapped.length) {
+  failed++;
+  console.log(`FAIL charSpec: unmapped printable characters: ${unmapped.map((c) => JSON.stringify(c)).join(" ")}`);
+} else {
+  console.log("OK   charSpec: all printable ASCII characters have key mappings");
+}
 for (const [name, args] of checks) {
   try {
     const result: any = await client.callTool({ name, arguments: args });

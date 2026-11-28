@@ -60,6 +60,8 @@ export const AGENT_CURSOR_STEPS = Math.max(2, Math.min(40, Number(process.env.CO
 export const AGENT_MOVE_DURATION_MS = Math.max(0, Math.min(3000, Number(process.env.COMPUTER_USE_MOVE_DURATION_MS || 500)));
 /** Modifiers used to paste non-Latin text; terminals usually need "ctrl shift". */
 export const PASTE_MODIFIERS = process.env.COMPUTER_USE_PASTE_MODIFIERS || "ctrl";
+/** Small pause between typed characters so typing is visible rather than instantaneous. */
+export const TYPE_GAP_MS = Math.max(0, Math.min(200, Number(process.env.COMPUTER_USE_TYPE_GAP_MS || 18)));
 /** Default OCR language; Arabic works when `tesseract-data-ara` is installed. */
 export const OCR_LANGUAGE = process.env.COMPUTER_USE_OCR_LANGUAGE || "eng";
 /** Tesseract starts far faster with one thread than with its default thread pool. */

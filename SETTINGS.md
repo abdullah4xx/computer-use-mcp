@@ -21,6 +21,7 @@ running `node dist/index.js`.
 | `COMPUTER_USE_USER_IDLE_MS` | `250` | Minimum quiet time before the agent takes control. Includes mouse, clicks and typing. |
 | `COMPUTER_USE_USER_IDLE_MAX_WAIT_MS` | `1500` | Maximum time to wait for the user to become idle. |
 | `COMPUTER_USE_PASTE_MODIFIERS` | `ctrl` | Paste shortcut for non-Latin text. Use `ctrl shift` for kitty/terminals. |
+| `COMPUTER_USE_TYPE_GAP_MS` | `18` | Pause between typed characters; set `0` for maximum speed. |
 | `COMPUTER_USE_PERMISSION_NOTIFY` | `1` | Show the black-text notification before input. |
 | `COMPUTER_USE_PERMISSION_NOTIFY_MS` | `30000` | Notification lifetime; the server also calls `CloseNotification` explicitly after this delay. |
 | `COMPUTER_USE_OCR_LANGUAGE` | `eng` | Default language for `ocr_screen`; set `ara` after installing `tesseract-data-ara`. |
