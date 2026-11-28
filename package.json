@@ -1,0 +1,32 @@
+{
+  "name": "computer-use-mcp-server",
+  "version": "1.0.0",
+  "description": "Full desktop control MCP server for Hyprland/Wayland: input, screen, windows, clipboard, audio, files, processes and safety controls",
+  "type": "module",
+  "bin": {
+    "computer-use-mcp-server": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc && gcc -O2 -o dist/wlinput src/native/wlinput.c protocol/wlr-virtual-pointer-unstable-v1-code.c -lwayland-client -lm && gcc -O2 -o dist/wlkey src/native/wlkey.c protocol/virtual-keyboard-unstable-v1-code.c -lwayland-client -lxkbcommon -lm && chmod +x dist/index.js dist/wlinput dist/wlkey",
+    "build:protocols": "wayland-scanner client-header protocol/wlr-virtual-pointer-unstable-v1.xml protocol/wlr-virtual-pointer-unstable-v1-client.h && wayland-scanner private-code protocol/wlr-virtual-pointer-unstable-v1.xml protocol/wlr-virtual-pointer-unstable-v1-code.c && wayland-scanner client-header protocol/virtual-keyboard-unstable-v1.xml protocol/virtual-keyboard-unstable-v1-client.h && wayland-scanner private-code protocol/virtual-keyboard-unstable-v1.xml protocol/virtual-keyboard-unstable-v1-code.c",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts",
+    "smoke": "tsx scripts/smoke.ts"
+  },
+  "engines": {
+    "node": ">=20.3"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.9.3"
+  }
+}
