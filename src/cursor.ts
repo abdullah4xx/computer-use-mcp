@@ -12,6 +12,7 @@ import {
   waitForUserIdle,
   withinAgentBurst,
 } from "./activity.js";
+import { refreshHyprlandSignature } from "./environment.js";
 import { readCursorPosition } from "./hypr.js";
 import { parseJson, runCommand } from "./lib.js";
 import { refreshAppIdleTimer } from "./session.js";
@@ -21,6 +22,7 @@ import {
   AGENT_CURSOR_IDLE_MS,
   AGENT_CURSOR_STEPS,
   AGENT_CURSOR_THEME,
+  AGENT_MOVE_DURATION_MS,
   CONFIG_DIR,
 } from "./config.js";
 
@@ -58,8 +60,13 @@ function clearCursorState(): void {
 function restoreCursorSync(): void {
   const state = readCursorState();
   if (!state) return;
-  spawnSync("gsettings", ["set", "org.gnome.desktop.interface", "cursor-theme", state.originalTheme], { stdio: "ignore" });
-  spawnSync("hyprctl", ["setcursor", state.originalTheme, "24"], { stdio: "ignore" });
+  refreshHyprlandSignature();
+  // A crash can leave gsettings on the red theme; prefer the compositor's own
+  // configured theme instead of treating that left-over value as the user's choice.
+  const stored = state.originalTheme;
+  const theme = stored === AGENT_CURSOR_THEME || stored === "default" ? configuredUserTheme() || stored : stored;
+  spawnSync("gsettings", ["set", "org.gnome.desktop.interface", "cursor-theme", theme], { stdio: "ignore" });
+  spawnSync("hyprctl", ["setcursor", theme, "24"], { stdio: "ignore" });
   clearCursorState();
 }
 
@@ -92,7 +99,7 @@ function configuredUserTheme(): string | null {
 async function currentTheme(): Promise<string> {
   const r = await runCommand("gsettings", ["get", "org.gnome.desktop.interface", "cursor-theme"]);
   const gsettingsTheme = r.stdout.trim().replace(/^'|'$/g, "");
-  if (gsettingsTheme && gsettingsTheme !== "default") return gsettingsTheme;
+  if (gsettingsTheme && gsettingsTheme !== "default" && gsettingsTheme !== AGENT_CURSOR_THEME) return gsettingsTheme;
   return configuredUserTheme() || gsettingsTheme || "default";
 }
 
@@ -133,7 +140,8 @@ export async function restoreAgentCursor(): Promise<void> {
   }
   const persisted = readCursorState();
   if (!active && !persisted) return;
-  const theme = originalTheme || persisted?.originalTheme || "default";
+  const stored = originalTheme || persisted?.originalTheme || "default";
+  const theme = stored === AGENT_CURSOR_THEME || stored === "default" ? configuredUserTheme() || stored : stored;
   await runCommand("gsettings", ["set", "org.gnome.desktop.interface", "cursor-theme", theme]);
   await runCommand("hyprctl", ["setcursor", theme, "24"]);
   active = false;
@@ -237,7 +245,7 @@ export async function moveCursor(
 ): Promise<{ from: [number, number]; to: [number, number]; steps: number; error?: string }> {
   const from = await currentCursorPosition();
   const steps = opts.smooth === false ? 1 : Math.max(1, Math.min(40, opts.steps ?? AGENT_CURSOR_STEPS));
-  const duration = Math.max(0, Math.min(3000, opts.durationMs ?? 260));
+  const duration = Math.max(0, Math.min(3000, opts.durationMs ?? AGENT_MOVE_DURATION_MS));
   await activateAgentCursor();
   const extent = await screenExtent();
   const result = await virtualPointer(movementLines(from, [x, y], steps, duration, extent));

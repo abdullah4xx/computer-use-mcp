@@ -1,6 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { audit, PASTE_MODIFIERS, USER_IDLE_MAX_WAIT_MS, USER_IDLE_MS } from "../config.js";
+import {
+  AGENT_CURSOR_STEPS,
+  AGENT_MOVE_DURATION_MS,
+  audit,
+  PASTE_MODIFIERS,
+  USER_IDLE_MAX_WAIT_MS,
+  USER_IDLE_MS,
+} from "../config.js";
 import { waitForUserIdle } from "../activity.js";
 import { captureLayout, restoreLayout } from "../session.js";
 import {
@@ -132,8 +139,8 @@ export function registerInputTools(server: McpServer): void {
         x: z.number().int().min(0).describe("Absolute X coordinate in logical screen pixels"),
         y: z.number().int().min(0).describe("Absolute Y coordinate in logical screen pixels"),
         smooth: z.boolean().default(true).describe("Animate the movement so it is visible on screen"),
-        duration_ms: z.number().int().min(0).max(3000).default(260).describe("Animation duration in milliseconds"),
-        steps: z.number().int().min(1).max(40).default(14).describe("Number of animation steps"),
+        duration_ms: z.number().int().min(0).max(3000).default(AGENT_MOVE_DURATION_MS).describe("Animation duration in milliseconds"),
+        steps: z.number().int().min(1).max(40).default(AGENT_CURSOR_STEPS).describe("Number of animation steps"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },

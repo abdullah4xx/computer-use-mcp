@@ -54,8 +54,10 @@ export const COMMAND_TIMEOUT_MS = Number(process.env.COMPUTER_USE_COMMAND_TIMEOU
 export const AGENT_CURSOR_ENABLED = process.env.COMPUTER_USE_AGENT_CURSOR !== "0";
 export const AGENT_CURSOR_IDLE_MS = Number(process.env.COMPUTER_USE_CURSOR_IDLE_MS || 8000);
 /** Treat consecutive input calls within this window as one agent burst. */
-export const AGENT_BURST_MS = Math.max(500, Math.min(30000, Number(process.env.COMPUTER_USE_AGENT_BURST_MS || 8000)));
-export const AGENT_CURSOR_STEPS = Math.max(2, Math.min(40, Number(process.env.COMPUTER_USE_CURSOR_STEPS || 14)));
+export const AGENT_BURST_MS = Math.max(500, Math.min(60000, Number(process.env.COMPUTER_USE_AGENT_BURST_MS || 15000)));
+export const AGENT_CURSOR_STEPS = Math.max(2, Math.min(40, Number(process.env.COMPUTER_USE_CURSOR_STEPS || 24)));
+/** Longer than the old 260ms default so pointer motion stays visible. */
+export const AGENT_MOVE_DURATION_MS = Math.max(0, Math.min(3000, Number(process.env.COMPUTER_USE_MOVE_DURATION_MS || 500)));
 /** Modifiers used to paste non-Latin text; terminals usually need "ctrl shift". */
 export const PASTE_MODIFIERS = process.env.COMPUTER_USE_PASTE_MODIFIERS || "ctrl";
 /** Default OCR language; Arabic works when `tesseract-data-ara` is installed. */
@@ -64,10 +66,12 @@ export const OCR_LANGUAGE = process.env.COMPUTER_USE_OCR_LANGUAGE || "eng";
 export const OCR_THREAD_LIMIT = process.env.COMPUTER_USE_OCR_THREAD_LIMIT || "1";
 
 /** Wait until the user has stopped moving/clicking/typing before taking control. */
-export const USER_IDLE_MS = Math.max(150, Number(process.env.COMPUTER_USE_USER_IDLE_MS || 900));
-export const USER_IDLE_MAX_WAIT_MS = Math.max(USER_IDLE_MS, Number(process.env.COMPUTER_USE_USER_IDLE_MAX_WAIT_MS || 8000));
+export const USER_IDLE_MS = Math.max(100, Number(process.env.COMPUTER_USE_USER_IDLE_MS || 250));
+export const USER_IDLE_MAX_WAIT_MS = Math.max(USER_IDLE_MS, Number(process.env.COMPUTER_USE_USER_IDLE_MAX_WAIT_MS || 1500));
 /** Send a desktop notification before the first input of an agent burst. */
 export const PERMISSION_NOTIFY_ENABLED = process.env.COMPUTER_USE_PERMISSION_NOTIFY !== "0";
+/** Close the permission notice explicitly after this delay; also used as `expire_timeout`. */
+export const PERMISSION_NOTIFY_MS = Math.max(1000, Number(process.env.COMPUTER_USE_PERMISSION_NOTIFY_MS || 30000));
 /** Close apps that the agent launched once it has been idle for this long. */
 export const AGENT_APP_IDLE_MS = Math.max(5000, Number(process.env.COMPUTER_USE_APP_IDLE_MS || 60000));
 export const AGENT_CLOSE_APPS = process.env.COMPUTER_USE_CLOSE_APPS !== "0";
