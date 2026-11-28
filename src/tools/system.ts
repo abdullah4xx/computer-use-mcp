@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { audit, checkConfirm, checkConfirm as confirm, checkShell, COMMAND_TIMEOUT_MS } from "../config.js";
 import { resetPermission } from "../activity.js";
-import { restoreAgentCursor } from "../cursor.js";
+import { activateAgentCursor, restoreAgentCursor } from "../cursor.js";
 import { finishAgentSession, sessionStartLayout, trackApp } from "../session.js";
 import { fail, markdownTable, runCommand, spawnDetached, textResult, truncate } from "../lib.js";
 
@@ -127,6 +127,7 @@ export function registerSystemTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ app, args }) => {
+      await activateAgentCursor();
       const exe = APP_ALIASES[app.toLowerCase()] || app;
       const pid = spawnDetached(exe, args);
       trackApp(pid, exe);

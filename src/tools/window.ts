@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { audit, checkConfirm } from "../config.js";
-import { hyprEval } from "../cursor.js";
+import { activateAgentCursor, hyprEval } from "../cursor.js";
 import { fail, luaString, markdownTable, parseJson, runCommand, sleep, textResult, truncate } from "../lib.js";
 
 interface HyprWindow {
@@ -161,6 +161,7 @@ export function registerWindowTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ selector }) => {
+      await activateAgentCursor();
       const error = await focusSelector(selector);
       await audit("focus_window", { selector, ok: !error }, !error);
       if (error) return fail(error);

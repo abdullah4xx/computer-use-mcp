@@ -105,6 +105,13 @@ export async function activateAgentCursor(): Promise<void> {
   restoreTimer = setTimeout(() => void restoreAgentCursor(), AGENT_CURSOR_IDLE_MS);
 }
 
+/** Keep the red cursor visible for the whole burst, not just its first event. */
+export function refreshAgentCursorTimer(): void {
+  if (!active || !restoreTimer) return;
+  clearTimeout(restoreTimer);
+  restoreTimer = setTimeout(() => void restoreAgentCursor(), AGENT_CURSOR_IDLE_MS);
+}
+
 export async function restoreAgentCursor(): Promise<void> {
   if (restoreTimer) {
     clearTimeout(restoreTimer);
@@ -164,6 +171,7 @@ export async function virtualPointer(commands: string[]): Promise<{ ok: boolean;
   if (r.code !== 0) {
     return { ok: false, error: (r.stderr || r.stdout).trim().slice(0, 400) || `wlinput exit ${r.code}` };
   }
+  refreshAgentCursorTimer();
   return { ok: true };
 }
 
@@ -176,6 +184,7 @@ export async function virtualKeyboard(commands: string[]): Promise<{ ok: boolean
     if (r.code !== 0) {
       return { ok: false, error: (r.stderr || r.stdout).trim().slice(0, 400) || `wlkey exit ${r.code}` };
     }
+    refreshAgentCursorTimer();
     return { ok: true };
   } finally {
     endAgentKeys();

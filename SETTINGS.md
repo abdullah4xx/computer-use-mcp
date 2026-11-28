@@ -24,6 +24,7 @@ running `node dist/index.js`.
 | `COMPUTER_USE_PERMISSION_NOTIFY` | `1` | Show the black-text 30-second notification before input. |
 | `COMPUTER_USE_OCR_LANGUAGE` | `eng` | Default language for `ocr_screen`; set `ara` after installing `tesseract-data-ara`. |
 | `COMPUTER_USE_CURSOR_STEPS` | `14` | Number of visible mouse animation steps. |
+| `COMPUTER_USE_CURSOR_IDLE_MS` | `8000` | Time after the last input before the red cursor reverts; refreshed on every input event. |
 | `COMPUTER_USE_AGENT_CURSOR` | `1` | Use the red agent cursor theme while controlling. |
 
 ## Session
