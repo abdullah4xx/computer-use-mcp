@@ -2,7 +2,7 @@ import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs
 import { dirname, join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { audit, checkConfirm, pathAllowed } from "../config.js";
+import { ALLOWED_ROOTS, audit, checkConfirm, pathAllowed } from "../config.js";
 import { fail, markdownTable, textResult, truncate } from "../lib.js";
 
 async function sizeOf(path: string): Promise<string> {
@@ -159,6 +159,9 @@ export function registerFileTools(server: McpServer): void {
       if (confirmation) return fail(confirmation);
       const checked = pathAllowed(path);
       if (!checked.ok) return fail(checked.reason);
+      if (ALLOWED_ROOTS.some((root) => checked.path === root)) {
+        return fail(`Refusing to delete an allowed root itself: ${checked.path}`);
+      }
       try {
         await rm(checked.path, { recursive, force: false });
         await audit("delete_file", { path: checked.path, recursive });

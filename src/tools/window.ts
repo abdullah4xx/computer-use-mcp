@@ -1,7 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { audit, checkConfirm } from "../config.js";
-import { activateAgentCursor } from "../cursor.js";
+import {
+  ALLOW_WINDOW_MAXIMIZE,
+  WINDOW_MAX_RESIZE_DELTA,
+  WINDOW_MAX_WIDTH_RATIO,
+  audit,
+  checkConfirm,
+} from "../config.js";
+import { requireControl } from "../cursor.js";
 import { hyprEval, luaString } from "../hypr.js";
 import { fail, markdownTable, parseJson, runCommand, sleep, textResult, truncate } from "../lib.js";
 
@@ -17,6 +23,7 @@ interface HyprWindow {
   at: number[];
   size: number[];
   workspace?: { id?: number; name?: string };
+  monitor?: number;
 }
 
 interface HyprWorkspace {
@@ -37,6 +44,27 @@ async function workspaces(): Promise<HyprWorkspace[]> {
   return parseJson<HyprWorkspace[]>(r.stdout);
 }
 
+interface HyprMonitor { id?: number; name?: string; width?: number }
+
+async function monitors(): Promise<HyprMonitor[]> {
+  const r = await runCommand("hyprctl", ["monitors", "-j"]);
+  return parseJson<HyprMonitor[]>(r.stdout);
+}
+
+/** Width of the monitor that owns the window; falls back to the widest monitor. */
+async function monitorWidthForWindow(w: HyprWindow): Promise<number | null> {
+  try {
+    const list = await monitors();
+    const own = typeof w.monitor === "number"
+      ? list.find((m) => m.id === w.monitor)
+      : undefined;
+    if (own?.width) return own.width;
+    return list.reduce((max, m) => Math.max(max, m.width ?? 0), 0) || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Hyprland requires an `address:` prefix on window addresses in selectors. */
 function normalizeSelector(selector: string): string {
   const s = selector.trim();
@@ -54,13 +82,37 @@ function selectorMatches(selector: string, w: HyprWindow): boolean {
   return false;
 }
 
-async function resolveWindow(selector: string): Promise<HyprWindow | null> {
+async function matchingWindows(selector: string): Promise<HyprWindow[]> {
   const list = await windows();
   if (normalizeSelector(selector).toLowerCase() === "activewindow") {
     const address = await activeAddress();
-    return list.find((w) => w.address.toLowerCase() === address?.toLowerCase()) ?? null;
+    const active = list.find((w) => w.address.toLowerCase() === address?.toLowerCase());
+    return active ? [active] : [];
   }
-  return list.find((w) => selectorMatches(selector, w)) ?? null;
+  return list.filter((w) => selectorMatches(selector, w));
+}
+
+type WindowResolution =
+  | { ok: true; target: HyprWindow }
+  | { ok: false; error: string };
+
+/** Never act on a vague selector that could match more than one window. */
+async function resolveWindowStrict(selector: string): Promise<WindowResolution> {
+  const matches = await matchingWindows(selector);
+  if (matches.length === 0) return { ok: false, error: `No window matches ${selector}` };
+  if (matches.length > 1) {
+    const addresses = matches.map((w) => w.address).join(", ");
+    return {
+      ok: false,
+      error: `Selector ${selector} matches ${matches.length} windows (${addresses}); use address:0x... to choose one.`,
+    };
+  }
+  return { ok: true, target: matches[0]! };
+}
+
+async function resolveWindow(selector: string): Promise<HyprWindow | null> {
+  const resolved = await resolveWindowStrict(selector);
+  return resolved.ok ? resolved.target : null;
 }
 
 async function activeAddress(): Promise<string | null> {
@@ -73,8 +125,9 @@ async function activeAddress(): Promise<string | null> {
 }
 
 async function focusSelector(selector: string): Promise<string | null> {
-  const target = await resolveWindow(selector);
-  if (!target) return `No window matches ${selector}`;
+  const resolved = await resolveWindowStrict(selector);
+  if (!resolved.ok) return resolved.error;
+  const target = resolved.target;
   const address = normalizeSelector(target.address);
   const r = await hyprEval(`hl.dispatch(hl.dsp.focus({window = ${luaString(address)}}))`);
   if (!r.ok) return r.error || `could not focus ${selector}`;
@@ -162,11 +215,47 @@ export function registerWindowTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ selector }) => {
-      await activateAgentCursor();
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
       const error = await focusSelector(selector);
       await audit("focus_window", { selector, ok: !error }, !error);
       if (error) return fail(error);
       return textResult(`Focused window matching ${selector}.`);
+    }
+  );
+
+  server.registerTool(
+    "set_window_fullscreen",
+    {
+      title: "Set fullscreen",
+      description:
+        "Toggle or set the fullscreen state of a window. Maximizing is disabled by default; " +
+        "only state:'off' is allowed unless COMPUTER_USE_ALLOW_MAXIMIZE=1.",
+      inputSchema: z.strictObject({
+        selector: z.string().min(1).describe("Hyprland window selector"),
+        state: z.enum(["toggle", "on", "off"]).default("toggle").describe("Desired fullscreen state"),
+      }),
+      annotations: { destructiveHint: false, openWorldHint: true },
+    },
+    async ({ selector, state }) => {
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
+      if (!ALLOW_WINDOW_MAXIMIZE && state !== "off") {
+        await audit("set_window_fullscreen", { selector, state, blocked: "maximize_disabled" }, false);
+        return fail("Maximizing windows is disabled. Use state:'off' to leave fullscreen, or set COMPUTER_USE_ALLOW_MAXIMIZE=1.");
+      }
+      const resolved = await resolveWindowStrict(selector);
+      if (!resolved.ok) return fail(resolved.error);
+      const target = resolved.target;
+      const error = await focusSelector(target.address);
+      if (error) return fail(error);
+      const action = state === "on" ? "set" : state === "off" ? "unset" : "toggle";
+      const r = await hyprEval(
+        `hl.dispatch(hl.dsp.window.fullscreen({action = ${luaString(action)}, mode = "fullscreen", window = ${luaString(normalizeSelector(target.address))}}))`
+      );
+      await audit("set_window_fullscreen", { selector, state }, r.ok);
+      if (!r.ok) return fail(r.error || "fullscreen failed");
+      return textResult(`Fullscreen ${state} for ${selector}.`);
     }
   );
 
@@ -184,8 +273,11 @@ export function registerWindowTools(server: McpServer): void {
     async ({ selector, confirm_token }) => {
       const confirmation = checkConfirm(confirm_token);
       if (confirmation) return fail(confirmation);
-      const target = await resolveWindow(selector);
-      if (!target) return fail(`No window matches ${selector}`);
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
+      const resolved = await resolveWindowStrict(selector);
+      if (!resolved.ok) return fail(resolved.error);
+      const target = resolved.target;
       const error = await focusSelector(target.address);
       if (error) return fail(error);
       const r = await hyprEval("hl.dispatch(hl.dsp.window.close())");
@@ -212,8 +304,11 @@ export function registerWindowTools(server: McpServer): void {
     async ({ selector, confirm_token }) => {
       const confirmation = checkConfirm(confirm_token);
       if (confirmation) return fail(confirmation);
-      const target = await resolveWindow(selector);
-      if (!target) return fail(`No window matches ${selector}`);
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
+      const resolved = await resolveWindowStrict(selector);
+      if (!resolved.ok) return fail(resolved.error);
+      const target = resolved.target;
       const error = await focusSelector(target.address);
       if (error) return fail(error);
       const r = await hyprEval("hl.dispatch(hl.dsp.window.kill())");
@@ -238,6 +333,8 @@ export function registerWindowTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ selector, workspace }) => {
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
       const error = await focusSelector(selector);
       if (error) return fail(error);
       const value = typeof workspace === "number" ? String(workspace) : luaString(workspace);
@@ -252,27 +349,49 @@ export function registerWindowTools(server: McpServer): void {
     "resize_window",
     {
       title: "Resize focused window",
-      description: "Resize the selected window by a pixel delta in a direction.",
+      description:
+        "Resize the selected window by a small pixel delta in a direction. Windows are never maximized; " +
+        `growth is capped at ${WINDOW_MAX_RESIZE_DELTA}px per call and below ${Math.round(WINDOW_MAX_WIDTH_RATIO * 100)}% of the monitor width.`,
       inputSchema: z.strictObject({
         selector: z.string().min(1).describe("Hyprland window selector"),
         direction: z.enum(["left", "right", "up", "down"]).describe("Direction to resize"),
-        delta: z.number().int().min(-2000).max(2000).describe("Pixel delta"),
+        delta: z.number().int().min(-2000).max(2000).describe("Requested pixel delta (clamped to a small step)"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ selector, direction, delta }) => {
-      const target = await resolveWindow(selector);
-      if (!target) return fail(`No window matches ${selector}`);
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
+      const resolved = await resolveWindowStrict(selector);
+      if (!resolved.ok) return fail(resolved.error);
+      const target = resolved.target;
+      if (!ALLOW_WINDOW_MAXIMIZE && target.fullscreen) {
+        await audit("resize_window", { selector, direction, delta, blocked: "fullscreen" }, false);
+        return fail("Window is fullscreen; leave fullscreen with set_window_fullscreen({state:'off'}) before resizing.");
+      }
       const error = await focusSelector(target.address);
       if (error) return fail(error);
       const x = direction === "right" ? delta : direction === "left" ? -delta : 0;
       const y = direction === "down" ? delta : direction === "up" ? -delta : 0;
+      const limitedX = Math.max(-WINDOW_MAX_RESIZE_DELTA, Math.min(WINDOW_MAX_RESIZE_DELTA, x));
+      const limitedY = Math.max(-WINDOW_MAX_RESIZE_DELTA, Math.min(WINDOW_MAX_RESIZE_DELTA, y));
+      if (!ALLOW_WINDOW_MAXIMIZE && limitedX > 0) {
+        const screenWidth = await monitorWidthForWindow(target);
+        const currentWidth = target.size?.[0] ?? 0;
+        if (screenWidth && currentWidth + limitedX > screenWidth * WINDOW_MAX_WIDTH_RATIO) {
+          await audit("resize_window", { selector, direction, delta, blocked: "would_maximize", screenWidth }, false);
+          return fail(
+            `Refusing to enlarge ${selector} toward full width of its monitor; keep windows below ` +
+            `${Math.round(WINDOW_MAX_WIDTH_RATIO * 100)}% (${Math.floor(screenWidth * WINDOW_MAX_WIDTH_RATIO)}px).`
+          );
+        }
+      }
       const r = await hyprEval(
-        `hl.dispatch(hl.dsp.window.resize({x = ${x}, y = ${y}, relative = true, window = ${luaString(normalizeSelector(target.address))}}))`
+        `hl.dispatch(hl.dsp.window.resize({x = ${limitedX}, y = ${limitedY}, relative = true, window = ${luaString(normalizeSelector(target.address))}}))`
       );
-      await audit("resize_window", { selector, direction, delta }, r.ok);
+      await audit("resize_window", { selector, direction, delta, limitedX, limitedY }, r.ok);
       if (!r.ok) return fail(r.error || "resize failed");
-      return textResult(`Resized ${selector}: ${direction} ${delta}px.`);
+      return textResult(`Resized ${selector}: ${direction} ${limitedX || limitedY}px (clamped).`);
     }
   );
 
@@ -285,38 +404,14 @@ export function registerWindowTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ selector }) => {
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
       const error = await focusSelector(selector);
       if (error) return fail(error);
       const r = await hyprEval("hl.dispatch(hl.dsp.window.float({action = 'toggle'}))");
       await audit("toggle_window_floating", { selector }, r.ok);
       if (!r.ok) return fail(r.error || "float toggle failed");
       return textResult(`Toggled floating state of ${selector}.`);
-    }
-  );
-
-  server.registerTool(
-    "set_window_fullscreen",
-    {
-      title: "Set fullscreen",
-      description: "Toggle or set the fullscreen state of a window.",
-      inputSchema: z.strictObject({
-        selector: z.string().min(1).describe("Hyprland window selector"),
-        state: z.enum(["toggle", "on", "off"]).default("toggle").describe("Desired fullscreen state"),
-      }),
-      annotations: { destructiveHint: false, openWorldHint: true },
-    },
-    async ({ selector, state }) => {
-      const target = await resolveWindow(selector);
-      if (!target) return fail(`No window matches ${selector}`);
-      const error = await focusSelector(target.address);
-      if (error) return fail(error);
-      const action = state === "on" ? "set" : state === "off" ? "unset" : "toggle";
-      const r = await hyprEval(
-        `hl.dispatch(hl.dsp.window.fullscreen({action = ${luaString(action)}, mode = "fullscreen", window = ${luaString(normalizeSelector(target.address))}}))`
-      );
-      await audit("set_window_fullscreen", { selector, state }, r.ok);
-      if (!r.ok) return fail(r.error || "fullscreen failed");
-      return textResult(`Fullscreen ${state} for ${selector}.`);
     }
   );
 
@@ -329,6 +424,8 @@ export function registerWindowTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ selector }) => {
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
       const error = await focusSelector(selector);
       if (error) return fail(error);
       const r = await hyprEval("hl.dispatch(hl.dsp.window.center())");
@@ -374,6 +471,8 @@ export function registerWindowTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ workspace }) => {
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
       const value = typeof workspace === "number" ? String(workspace) : luaString(workspace);
       const r = await hyprEval(`hl.dispatch(hl.dsp.focus({workspace = ${value}}))`);
       await audit("focus_workspace", { workspace }, r.ok);

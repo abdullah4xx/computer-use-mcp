@@ -1,6 +1,9 @@
-import { appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync,
+  renameSync, statSync, unlinkSync, writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, normalize, resolve, sep } from "node:path";
+import { basename, dirname, join, normalize, resolve, sep } from "node:path";
 
 export const HOME = homedir();
 
@@ -9,6 +12,7 @@ export const CONFIG_DIR = resolve(
 );
 export const DISABLE_FILE = join(CONFIG_DIR, "disabled");
 export const AUDIT_FILE = join(CONFIG_DIR, "audit.jsonl");
+export const MODE_FILE = join(CONFIG_DIR, "mode");
 /** Human-readable change log: one Markdown file per agent modification. */
 export const EDITAGENT_DIR = join(HOME, "editagent");
 /** Same cursor shape as the user's theme, but red. */
@@ -16,7 +20,35 @@ export const AGENT_CURSOR_THEME = "XCursor-Pro-Hyprcursor-Red";
 export const AGENT_CURSOR_DIR = join(HOME, ".local", "share", "icons", AGENT_CURSOR_THEME, "hyprcursors");
 
 mkdirSync(CONFIG_DIR, { recursive: true });
-mkdirSync(EDITAGENT_DIR, { recursive: true });
+
+/** Human-readable change log is opt-in; the JSONL audit log is always available. */
+export const EDITAGENT_ENABLED = process.env.COMPUTER_USE_EDITAGENT === "1";
+if (EDITAGENT_ENABLED) mkdirSync(EDITAGENT_DIR, { recursive: true });
+
+export type InputMode = "human" | "agent";
+
+const DEFAULT_MODE: InputMode = process.env.COMPUTER_USE_MODE === "agent" ? "agent" : "human";
+
+function loadMode(): InputMode {
+  try {
+    const saved = readFileSync(MODE_FILE, "utf8").trim();
+    if (saved === "human" || saved === "agent") return saved;
+  } catch {
+    // No saved mode yet; use the environment default.
+  }
+  return DEFAULT_MODE;
+}
+
+let currentMode: InputMode = loadMode();
+
+export function getMode(): InputMode {
+  return currentMode;
+}
+
+export function setMode(mode: InputMode): void {
+  currentMode = mode;
+  writeFileSync(MODE_FILE, `${mode}\n`, "utf8");
+}
 
 function expandHome(p: string): string {
   if (p === "~") return HOME;
@@ -49,6 +81,8 @@ export const SHELL_ALLOWLIST: string[] | undefined = envAllowlist
 export const REQUIRE_CONFIRM = process.env.COMPUTER_USE_REQUIRE_CONFIRM === "1";
 export const CONFIRM_TOKEN = process.env.COMPUTER_USE_CONFIRM_TOKEN || "";
 export const AUDIT_ENABLED = process.env.COMPUTER_USE_AUDIT !== "0";
+export const AUDIT_MAX_BYTES = Math.max(10_000, Number(process.env.COMPUTER_USE_AUDIT_MAX_BYTES || 1_000_000));
+export const AUDIT_KEEP = Math.max(1, Math.min(20, Number(process.env.COMPUTER_USE_AUDIT_KEEP || 3)));
 export const COMMAND_TIMEOUT_MS = Number(process.env.COMPUTER_USE_COMMAND_TIMEOUT_MS || 20000);
 
 export const AGENT_CURSOR_ENABLED = process.env.COMPUTER_USE_AGENT_CURSOR !== "0";
@@ -70,6 +104,14 @@ export const OCR_THREAD_LIMIT = process.env.COMPUTER_USE_OCR_THREAD_LIMIT || "1"
 /** Wait until the user has stopped moving/clicking/typing before taking control. */
 export const USER_IDLE_MS = Math.max(100, Number(process.env.COMPUTER_USE_USER_IDLE_MS || 250));
 export const USER_IDLE_MAX_WAIT_MS = Math.max(USER_IDLE_MS, Number(process.env.COMPUTER_USE_USER_IDLE_MAX_WAIT_MS || 1500));
+/** Never send agent input while the user typed or moved the mouse this recently. */
+export const USER_ACTIVE_WINDOW_MS = Math.max(USER_IDLE_MS, Number(process.env.COMPUTER_USE_USER_ACTIVE_WINDOW_MS || 600));
+/** Abort agent input instead of interrupting the user. Set to 0 only for unattended runs. */
+export const RESPECT_USER_INPUT = process.env.COMPUTER_USE_RESPECT_USER_INPUT !== "0";
+/** Agent windows stay below this share of the monitor width; no full-screen maximize. */
+export const ALLOW_WINDOW_MAXIMIZE = process.env.COMPUTER_USE_ALLOW_MAXIMIZE === "1";
+export const WINDOW_MAX_WIDTH_RATIO = Math.min(1, Math.max(0.3, Number(process.env.COMPUTER_USE_WINDOW_MAX_WIDTH_RATIO || 0.85)));
+export const WINDOW_MAX_RESIZE_DELTA = Math.max(20, Math.min(400, Number(process.env.COMPUTER_USE_WINDOW_MAX_RESIZE_DELTA || 200)));
 /** Send a desktop notification before the first input of an agent burst. */
 export const PERMISSION_NOTIFY_ENABLED = process.env.COMPUTER_USE_PERMISSION_NOTIFY !== "0";
 /** Close the permission notice explicitly after this delay; also used as `expire_timeout`. */
@@ -83,6 +125,35 @@ const SENSITIVE = [
   ".env", "id_rsa", "id_ed25519", "credentials", "private_key", ".password-store",
 ];
 
+function sensitivePath(path: string): boolean {
+  return SENSITIVE.some((s) =>
+    path.split(/[\\/]/).includes(s) || path.includes(`/${s}`) || path.includes(`\\${s}`)
+  );
+}
+
+/**
+ * Resolve a path that may not exist yet: realpath the nearest existing parent,
+ * then append the missing components. This prevents symlink escapes through
+ * paths such as allowedRoot/link-to-sensitive/new-file.
+ */
+function resolveForRootCheck(path: string): string {
+  let current = path;
+  const missing: string[] = [];
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    missing.unshift(basename(current));
+    current = parent;
+  }
+  let resolved = current;
+  try {
+    resolved = realpathSync(current);
+  } catch {
+    // Keep the existing parent as-is if realpath is unavailable.
+  }
+  return normalize(missing.length ? join(resolved, ...missing) : resolved);
+}
+
 export function isDisabled(): boolean {
   return process.env.COMPUTER_USE_DISABLED === "1" || existsSync(DISABLE_FILE);
 }
@@ -90,14 +161,12 @@ export function isDisabled(): boolean {
 export function pathAllowed(inputPath: string): { ok: true; path: string } | { ok: false; reason: string } {
   const expanded = resolve(expandHome(inputPath));
   const normalized = normalize(expanded);
-  if (SENSITIVE.some((s) => normalized.split(/[\\/]/).includes(s) || normalized.includes(`/${s}`))) {
+  if (sensitivePath(normalized)) {
     return { ok: false, reason: `Path is inside a protected/sensitive location: ${normalized}` };
   }
-  let candidate = normalized;
-  try {
-    candidate = realpathSync(normalized);
-  } catch {
-    // Path does not exist yet — the parent must still be inside an allowed root.
+  const candidate = resolveForRootCheck(normalized);
+  if (sensitivePath(candidate)) {
+    return { ok: false, reason: `Path is inside a protected/sensitive location: ${candidate}` };
   }
   const inside = ALLOWED_ROOTS.some((root) => candidate === root || candidate.startsWith(root + sep));
   if (!inside) {
@@ -135,7 +204,7 @@ const MUTATING_TOOLS = new Set([
   "type_text", "press_key", "mouse_click", "mouse_scroll", "mouse_drag",
   "open_app", "open_url", "close_window", "kill_window",
   "move_window_to_workspace", "resize_window", "toggle_window_floating",
-  "set_window_fullscreen", "center_window", "focus_workspace", "rename_workspace",
+  "center_window", "focus_workspace", "rename_workspace",
   "set_volume", "set_mute", "media_control", "control_service", "run_command",
   "send_notification", "set_agent_cursor", "set_enabled", "finish_agent_session",
 ]);
@@ -143,6 +212,7 @@ const MUTATING_TOOLS = new Set([
 let editSeq = 0;
 
 function recordEdit(tool: string, details: AuditEntry, ok: boolean): void {
+  if (!EDITAGENT_ENABLED) return;
   try {
     const now = new Date();
     const stamp = now.toISOString().replace(/[:.]/g, "-");
@@ -170,10 +240,29 @@ function recordEdit(tool: string, details: AuditEntry, ok: boolean): void {
   }
 }
 
+function auditPath(index: number): string {
+  return index === 0 ? AUDIT_FILE : join(CONFIG_DIR, `audit.${index}.jsonl`);
+}
+
+/** Keep the newest AUDIT_KEEP rotated files; never grow the log without bound. */
+function rotateAuditFile(): void {
+  for (let i = AUDIT_KEEP; i >= 1; i--) {
+    const from = auditPath(i - 1);
+    const to = auditPath(i);
+    try {
+      if (existsSync(to)) unlinkSync(to);
+      if (existsSync(from)) renameSync(from, to);
+    } catch {
+      // Rotation is best-effort; auditing must never break a tool call.
+    }
+  }
+}
+
 export function audit(tool: string, details: AuditEntry, ok = true): void {
   if (!AUDIT_ENABLED) return;
   const line = JSON.stringify({ ts: new Date().toISOString(), tool, ok, ...details });
   try {
+    if (existsSync(AUDIT_FILE) && statSync(AUDIT_FILE).size >= AUDIT_MAX_BYTES) rotateAuditFile();
     appendFileSync(AUDIT_FILE, line + "\n", "utf8");
   } catch {
     // Auditing must never break a tool call.

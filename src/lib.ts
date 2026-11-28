@@ -62,6 +62,9 @@ export function runRaw(cmd: string, args: string[] = [], opts: CmdOptions = {}):
         code: code ?? -1,
       });
     });
+    // A child that exits before reading all input would otherwise emit EPIPE
+    // on stdin and crash the whole MCP server. Ignore it; `close` still resolves.
+    child.stdin.on("error", () => {});
     if (opts.input !== undefined) child.stdin.write(opts.input);
     child.stdin.end();
   });
@@ -78,7 +81,7 @@ export function spawnDetached(cmd: string, args: string[] = []): number {
  * hold the clipboard and leaves inherited stdout/stderr pipes open; waiting for
  * those pipes to close would hang the tool call.
  */
-export function spawnDetachedWithInput(cmd: string, args: string[], input: string): number {
+export function spawnDetachedWithInput(cmd: string, args: string[], input: string | Buffer): number {
   const child = spawn(cmd, args, { detached: true, stdio: ["pipe", "ignore", "ignore"], env: process.env });
   child.stdin.on("error", () => {});
   child.stdin.write(input);

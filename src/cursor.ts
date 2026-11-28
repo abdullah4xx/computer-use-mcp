@@ -5,17 +5,15 @@ import { fileURLToPath } from "node:url";
 import {
   beginAgentKeys,
   endAgentKeys,
+  guardUserInput,
   markAgentBurstInput,
   noteAgentMotion,
   requestDesktopPermission,
-  resetPermission,
-  waitForUserIdle,
-  withinAgentBurst,
 } from "./activity.js";
 import { refreshHyprlandSignature } from "./environment.js";
+import { humanDurationMs, humanPath } from "./human.js";
 import { readCursorPosition } from "./hypr.js";
 import { parseJson, runCommand } from "./lib.js";
-import { refreshAppIdleTimer } from "./session.js";
 import {
   AGENT_CURSOR_DIR,
   AGENT_CURSOR_ENABLED,
@@ -24,6 +22,8 @@ import {
   AGENT_CURSOR_THEME,
   AGENT_MOVE_DURATION_MS,
   CONFIG_DIR,
+  getMode,
+  type InputMode,
 } from "./config.js";
 
 let originalTheme: string | null = null;
@@ -103,16 +103,17 @@ async function currentTheme(): Promise<string> {
   return configuredUserTheme() || gsettingsTheme || "default";
 }
 
-export async function activateAgentCursor(): Promise<void> {
-  // Only the first call in a burst waits for the user and shows the notice.
-  // Later calls in the same burst stay instant so typing/clicking feels fluid.
-  if (!withinAgentBurst()) {
-    await waitForUserIdle();
-    await requestDesktopPermission();
-  }
-  refreshAppIdleTimer();
+/**
+ * Take over the pointer for an agent action. Every action checks the user's
+ * input first — a burst is never an excuse to interrupt typing or mouse use.
+ * Returns false when the action must be skipped.
+ */
+export async function activateAgentCursor(): Promise<boolean> {
+  const guard = await guardUserInput();
+  if (!guard.ok) return false;
+  await requestDesktopPermission();
   markAgentBurstInput();
-  if (!enabled || !existsSync(AGENT_CURSOR_DIR)) return;
+  if (!enabled || !existsSync(AGENT_CURSOR_DIR)) return true;
   if (!active) {
     const found = await currentTheme();
     originalTheme = found === AGENT_CURSOR_THEME ? "default" : found;
@@ -124,6 +125,16 @@ export async function activateAgentCursor(): Promise<void> {
   }
   if (restoreTimer) clearTimeout(restoreTimer);
   restoreTimer = setTimeout(() => void restoreAgentCursor(), AGENT_CURSOR_IDLE_MS);
+  return true;
+}
+
+/**
+ * Mandatory wrapper for every agent action. Callers must stop immediately when
+ * this returns ok:false; the user is actively using the mouse or keyboard.
+ */
+export async function requireControl(): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (await activateAgentCursor()) return { ok: true };
+  return { ok: false, error: "User is active; action skipped." };
 }
 
 /** Keep the red cursor visible for the whole burst, not just its first event. */
@@ -147,7 +158,8 @@ export async function restoreAgentCursor(): Promise<void> {
   active = false;
   originalTheme = null;
   clearCursorState();
-  resetPermission();
+  // Deliberately do NOT reset the permission notice here: a red-cursor timeout
+  // must not make the next burst pop the same notification again.
 }
 
 export async function setAgentCursorEnabled(value: boolean): Promise<void> {
@@ -169,22 +181,43 @@ export async function getCursorState() {
 const WL_INPUT = fileURLToPath(new URL("./wlinput", import.meta.url));
 const WL_KEY = fileURLToPath(new URL("./wlkey", import.meta.url));
 let cachedExtent: [number, number] | null = null;
+let cachedOrigin: [number, number] = [0, 0];
 
-/** Logical desktop size used to map absolute virtual-pointer coordinates. */
+/**
+ * Logical size of the whole desktop, not just the first monitor. Hyprland
+ * reports per-monitor offsets, so the union of all monitors is used for
+ * motion_absolute and the minimum offset becomes the pointer origin.
+ */
 export async function screenExtent(): Promise<[number, number]> {
   if (cachedExtent) return cachedExtent;
   const r = await runCommand("hyprctl", ["monitors", "-j"]);
   try {
-    const list = parseJson<Array<{ width?: number; height?: number }>>(r.stdout);
-    const first = list.find((m) => (m.width ?? 0) > 0 && (m.height ?? 0) > 0);
-    if (first?.width && first.height) {
-      cachedExtent = [first.width, first.height];
+    const list = parseJson<Array<{ x?: number; y?: number; width?: number; height?: number }>>(r.stdout)
+      .filter((m) => (m.width ?? 0) > 0 && (m.height ?? 0) > 0);
+    if (list.length) {
+      const minX = Math.min(...list.map((m) => m.x ?? 0));
+      const minY = Math.min(...list.map((m) => m.y ?? 0));
+      const maxX = Math.max(...list.map((m) => (m.x ?? 0) + (m.width ?? 0)));
+      const maxY = Math.max(...list.map((m) => (m.y ?? 0) + (m.height ?? 0)));
+      cachedOrigin = [minX, minY];
+      cachedExtent = [Math.max(1, maxX - minX), Math.max(1, maxY - minY)];
       return cachedExtent;
     }
   } catch {
     // Fall through to the safe default.
   }
-  return [1366, 768];
+  cachedOrigin = [0, 0];
+  cachedExtent = [1366, 768];
+  return cachedExtent;
+}
+
+/** Convert a logical Hyprland coordinate into the pointer's 0-based extent. */
+export async function pointerCoords(x: number, y: number): Promise<[number, number]> {
+  const [width, height] = await screenExtent();
+  return [
+    Math.max(0, Math.min(width, Math.round(x - cachedOrigin[0]))),
+    Math.max(0, Math.min(height, Math.round(y - cachedOrigin[1]))),
+  ];
 }
 
 /** Send a batch of commands to the native Wayland virtual pointer helper. */
@@ -234,6 +267,25 @@ export function movementLines(
   return lines;
 }
 
+/** Human-mode motion: Fitts duration, Bezier path and minimum-jerk timing. */
+export function humanMoveLines(
+  from: [number, number],
+  to: [number, number],
+  extent: [number, number]
+): { lines: string[]; durationMs: number; steps: number } {
+  const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const durationMs = humanDurationMs(distance);
+  const points = humanPath({ x: from[0], y: from[1] }, { x: to[0], y: to[1] }, durationMs);
+  const lines: string[] = [
+    `move ${points[0]!.x} ${points[0]!.y} ${extent[0]} ${extent[1]}`,
+  ];
+  for (let i = 1; i < points.length; i++) {
+    if (points[i]!.dtMs > 0) lines.push(`sleep ${points[i]!.dtMs}`);
+    lines.push(`move ${points[i]!.x} ${points[i]!.y} ${extent[0]} ${extent[1]}`);
+  }
+  return { lines, durationMs, steps: points.length };
+}
+
 export async function currentCursorPosition(): Promise<[number, number]> {
   return (await readCursorPosition()) ?? [0, 0];
 }
@@ -241,14 +293,25 @@ export async function currentCursorPosition(): Promise<[number, number]> {
 export async function moveCursor(
   x: number,
   y: number,
-  opts: { smooth?: boolean; durationMs?: number; steps?: number } = {}
+  opts: { smooth?: boolean; durationMs?: number; steps?: number; mode?: InputMode } = {}
 ): Promise<{ from: [number, number]; to: [number, number]; steps: number; error?: string }> {
   const from = await currentCursorPosition();
+  const control = await requireControl();
+  if (!control.ok) {
+    return { from, to: from, steps: 0, error: control.error };
+  }
+  const extent = await screenExtent();
+  const fromPointer = await pointerCoords(from[0], from[1]);
+  const toPointer = await pointerCoords(x, y);
+  if ((opts.mode ?? getMode()) === "human") {
+    const human = humanMoveLines(fromPointer, toPointer, extent);
+    const result = await virtualPointer(human.lines);
+    noteAgentMotion(x, y, human.durationMs);
+    return { from, to: [x, y], steps: human.steps, error: result.error };
+  }
   const steps = opts.smooth === false ? 1 : Math.max(1, Math.min(40, opts.steps ?? AGENT_CURSOR_STEPS));
   const duration = Math.max(0, Math.min(3000, opts.durationMs ?? AGENT_MOVE_DURATION_MS));
-  await activateAgentCursor();
-  const extent = await screenExtent();
-  const result = await virtualPointer(movementLines(from, [x, y], steps, duration, extent));
+  const result = await virtualPointer(movementLines(fromPointer, toPointer, steps, duration, extent));
   noteAgentMotion(x, y, duration);
   return { from, to: [x, y], steps, error: result.error };
 }

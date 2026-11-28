@@ -1,6 +1,4 @@
 import { writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { audit, OCR_LANGUAGE, OCR_THREAD_LIMIT, pathAllowed } from "../config.js";
@@ -21,6 +19,17 @@ interface Monitor {
 async function monitors(): Promise<Monitor[]> {
   const r = await runCommand("hyprctl", ["monitors", "-j"]);
   return parseJson<Monitor[]>(r.stdout);
+}
+
+/** Logical size of the whole desktop, including monitors to the left/above. */
+async function desktopExtent(): Promise<[number, number]> {
+  const list = await monitors();
+  if (list.length === 0) return [1366, 768];
+  const minX = Math.min(...list.map((m) => m.x));
+  const minY = Math.min(...list.map((m) => m.y));
+  const maxX = Math.max(...list.map((m) => m.x + m.width));
+  const maxY = Math.max(...list.map((m) => m.y + m.height));
+  return [maxX - minX, maxY - minY];
 }
 
 async function capture(opts: {
@@ -53,7 +62,8 @@ export function registerScreenTools(server: McpServer): void {
       title: "Take screenshot",
       description:
         "Capture the whole desktop or a region as an image the agent can see. Native Wayland capture via grim, " +
-        "with X11 fallback. Example: take_screenshot({region: {x: 0, y: 0, width: 800, height: 600}}).",
+        "with X11 fallback. The returned note reports logical-to-image scale. " +
+        "Example: take_screenshot({region: {x: 0, y: 0, width: 800, height: 600}}).",
       inputSchema: z.strictObject({
         region: z.strictObject({
           x: z.number().int().min(0).describe("Region left coordinate"),
@@ -79,9 +89,15 @@ export function registerScreenTools(server: McpServer): void {
         const buffer = await capture({ region, format, scale });
         if (target) await writeFile(target, buffer);
         const mime = format === "png" ? "image/png" : "image/jpeg";
+        const logical: [number, number] = region
+          ? [region.width, region.height]
+          : await desktopExtent();
         const note = [
-          `Screenshot ${region ? `${region.width}x${region.height} at ${region.x},${region.y}` : "full screen"}`,
+          `Screenshot ${region ? `${region.width}x${region.height} at ${region.x},${region.y}` : "full desktop"}`,
           `${buffer.length} bytes, ${format}, scale ${scale}`,
+          `≈${Math.round(logical[0] * scale)}x${Math.round(logical[1] * scale)} image px from ` +
+            `${logical[0]}x${logical[1]} logical px (all monitors)`,
+          `Coordinates are logical Hyprland px; image px = logical px × ${scale}`,
           target ? `Saved: ${target}` : "",
         ].filter(Boolean).join("\n");
         await audit("take_screenshot", { region, format, scale, save_path: target, bytes: buffer.length });
@@ -174,9 +190,8 @@ export function registerScreenTools(server: McpServer): void {
     async ({ region, language }) => {
       try {
         const buffer = await capture({ region, format: "png", scale: 1 });
-        const temp = join(tmpdir(), `computer-use-ocr-${Date.now()}.png`);
-        await writeFile(temp, buffer);
-        const r = await runCommand("tesseract", [temp, "stdout", "-l", language], {
+        const r = await runCommand("tesseract", ["stdin", "stdout", "-l", language], {
+          input: buffer,
           timeoutMs: 30_000,
           env: { OMP_THREAD_LIMIT: OCR_THREAD_LIMIT },
         });

@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { audit, checkConfirm, checkConfirm as confirm, checkShell, COMMAND_TIMEOUT_MS } from "../config.js";
 import { resetPermission } from "../activity.js";
-import { activateAgentCursor, restoreAgentCursor } from "../cursor.js";
+import { requireControl, restoreAgentCursor } from "../cursor.js";
 import { finishAgentSession, sessionStartLayout, trackApp } from "../session.js";
 import { fail, markdownTable, runCommand, spawnDetached, textResult, truncate } from "../lib.js";
 
@@ -123,12 +123,18 @@ export function registerSystemTools(server: McpServer): void {
       inputSchema: z.strictObject({
         app: z.string().min(1).describe("Application name or alias"),
         args: z.array(z.string()).default([]).describe("Arguments passed to the application"),
+        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ app, args }) => {
-      await activateAgentCursor();
+    async ({ app, args, confirm_token }) => {
+      const confirmation = checkConfirm(confirm_token);
+      if (confirmation) return fail(confirmation);
       const exe = APP_ALIASES[app.toLowerCase()] || app;
+      const allow = checkShell(exe);
+      if (allow) return fail(allow);
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
       const pid = spawnDetached(exe, args);
       trackApp(pid, exe);
       await audit("open_app", { app, exe, args, pid, auto_close: true });

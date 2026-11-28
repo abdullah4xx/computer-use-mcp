@@ -16,10 +16,20 @@ environment variables.
 
 ## Tools
 
-56 tools covering input, screen, windows/workspaces, clipboard, media, system,
-files and safety. The audit log lives at
-`~/.config/computer-use-mcp/audit.jsonl`; human-readable agent modifications are
-recorded in `~/editagent`.
+58 tools covering input, screen, windows/workspaces, clipboard, media, system,
+files and safety. The rotating JSONL audit log lives at
+`~/.config/computer-use-mcp/audit.jsonl`; human-readable change notes in
+`~/editagent` are opt-in with `COMPUTER_USE_EDITAGENT=1`.
+
+## Kill switch
+
+`set_enabled({enabled: false})` writes `~/.config/computer-use-mcp/disabled`. It
+only disables; re-enable by deleting that file manually. For example, add this
+Hyprland bind to touch it:
+
+```conf
+bind = SUPER, ESC, exec, touch ~/.config/computer-use-mcp/disabled
+```
 
 ## Notes
 

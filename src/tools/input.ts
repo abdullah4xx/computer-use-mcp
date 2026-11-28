@@ -4,26 +4,33 @@ import {
   AGENT_CURSOR_STEPS,
   AGENT_MOVE_DURATION_MS,
   audit,
+  getMode,
   PASTE_MODIFIERS,
+  setMode,
   TYPE_GAP_MS,
   USER_IDLE_MAX_WAIT_MS,
   USER_IDLE_MS,
+  type InputMode,
 } from "../config.js";
-import { waitForUserIdle } from "../activity.js";
+import { guardUserInput, noteAgentMotion, waitForUserIdle } from "../activity.js";
+import { restoreClipboard, saveClipboard, writeClipboard } from "../clipboard.js";
+import { clickTimings, scrollNotches, typingDelaysMs } from "../human.js";
 import { captureLayout, restoreLayout } from "../session.js";
 import {
-  activateAgentCursor,
   currentCursorPosition,
+  requireControl,
   getCursorState,
+  humanMoveLines,
   movementLines,
   moveCursor,
+  pointerCoords,
   screenExtent,
   setAgentCursorEnabled,
   virtualKeyboard,
   virtualPointer,
   xtest,
 } from "../cursor.js";
-import { fail, runCommand, sleep, spawnDetachedWithInput, textResult } from "../lib.js";
+import { fail, sleep, textResult } from "../lib.js";
 
 const MODS = new Set(["ctrl", "control", "shift", "alt", "super", "meta", "mod"]);
 
@@ -41,17 +48,21 @@ const KEY_ALIASES: Record<string, string> = {
   f1: "KEY_F1", f2: "KEY_F2", f3: "KEY_F3", f4: "KEY_F4", f5: "KEY_F5",
   f6: "KEY_F6", f7: "KEY_F7", f8: "KEY_F8", f9: "KEY_F9", f10: "KEY_F10",
   f11: "KEY_F11", f12: "KEY_F12",
-  plus: "KEY_PLUS", equal: "KEY_EQUAL", minus: "KEY_MINUS", comma: "KEY_COMMA",
+  equal: "KEY_EQUAL", minus: "KEY_MINUS", comma: "KEY_COMMA",
   period: "KEY_DOT", dot: "KEY_DOT", slash: "KEY_SLASH", backslash: "KEY_BACKSLASH",
   semicolon: "KEY_SEMICOLON", quote: "KEY_APOSTROPHE", apostrophe: "KEY_APOSTROPHE",
-  grave: "KEY_GRAVE", tilde: "KEY_GRAVE", bracketleft: "KEY_LEFTBRACE",
-  bracketright: "KEY_RIGHTBRACE", braceleft: "KEY_LEFTBRACE",
-  braceright: "KEY_RIGHTBRACE", less: "KEY_LESS", greater: "KEY_GREATER",
-  question: "KEY_QUESTION", exclam: "KEY_1", at: "KEY_2", hash: "KEY_3",
-  dollar: "KEY_4", percent: "KEY_5", ampersand: "KEY_7", asterisk: "KEY_8",
-  parenleft: "KEY_9", parenright: "KEY_0", underscore: "KEY_MINUS",
-  bar: "KEY_BACKSLASH", colon: "KEY_SEMICOLON", quotedbl: "KEY_APOSTROPHE",
+  grave: "KEY_GRAVE", bracketleft: "KEY_LEFTBRACE", bracketright: "KEY_RIGHTBRACE",
   print: "KEY_PRINT", pause: "KEY_PAUSE", menu: "KEY_MENU",
+};
+
+/** Aliases whose symbol needs SHIFT on a normal US layout. */
+const SHIFTED_ALIASES: Record<string, string> = {
+  exclam: "KEY_1", at: "KEY_2", hash: "KEY_3", dollar: "KEY_4", percent: "KEY_5",
+  ampersand: "KEY_7", asterisk: "KEY_8", parenleft: "KEY_9", parenright: "KEY_0",
+  underscore: "KEY_MINUS", plus: "KEY_EQUAL", braceleft: "KEY_LEFTBRACE",
+  braceright: "KEY_RIGHTBRACE", bar: "KEY_BACKSLASH", colon: "KEY_SEMICOLON",
+  quotedbl: "KEY_APOSTROPHE", less: "KEY_COMMA", greater: "KEY_DOT",
+  question: "KEY_SLASH", tilde: "KEY_GRAVE",
 };
 
 /** Unshifted punctuation that shares a key with a shifted symbol. */
@@ -95,6 +106,8 @@ function hyprMod(key: string): string {
   return "";
 }
 
+interface KeySpec { key: string; mods: string }
+
 export function charSpec(ch: string): { key: string; mods: string } {
   if (ch === " ") return { key: "KEY_SPACE", mods: "" };
   if (ch === "\n") return { key: "KEY_ENTER", mods: "" };
@@ -120,7 +133,7 @@ function modDowns(mods: string): string[] {
 }
 
 /** Build wlkey commands that physically press and release each key. */
-function keyCommands(specs: Array<{ key: string; mods: string }>, holdMs = 0, gapMs = 0): string[] {
+function keyCommands(specs: KeySpec[], holdMs = 0, gapMs = 0): string[] {
   const lines: string[] = [];
   for (const [index, spec] of specs.entries()) {
     if (index > 0 && gapMs > 0) lines.push(`sleep ${gapMs}`);
@@ -136,9 +149,177 @@ function keyCommands(specs: Array<{ key: string; mods: string }>, holdMs = 0, ga
   return lines;
 }
 
+function modifierKey(lower: string): string {
+  const mod = hyprMod(lower);
+  return MOD_KEY[mod] ?? mod ?? `KEY_${lower.toUpperCase()}`;
+}
+
+function keySpec(raw: string): KeySpec {
+  const lower = raw.toLowerCase();
+  if (SHIFTED_ALIASES[lower]) return { key: SHIFTED_ALIASES[lower]!, mods: "SHIFT" };
+  if (KEY_ALIASES[lower]) return { key: KEY_ALIASES[lower]!, mods: "" };
+  if (MODS.has(lower)) return { key: modifierKey(lower), mods: "" };
+  const char = charSpec(raw);
+  if (char.key) return char;
+  return { key: hyprKey(raw), mods: "" };
+}
+
+/**
+ * Resolve a press_key request. The last element is always the main key, even
+ * when it is a modifier, so ["shift"] presses Shift alone instead of treating
+ * Shift as both a modifier and the main key.
+ */
+export function pressKeySpec(keys: string[]): KeySpec {
+  const main = keySpec(keys[keys.length - 1]!);
+  const mods = new Set<string>();
+  for (const key of keys.slice(0, -1)) {
+    const mod = hyprMod(key);
+    if (mod) mods.add(mod);
+  }
+  for (const mod of main.mods.split(/\s+/).filter(Boolean)) mods.add(mod);
+  return { key: main.key, mods: [...mods].join(" ") };
+}
+
 const MOUSE_BUTTON: Record<string, number> = { left: 1, middle: 2, right: 3 };
 
+const MODE_PARAM = z.enum(["human", "agent"]).optional()
+  .describe("Override the global input mode for this call only");
+
+function effectiveMode(mode?: InputMode): InputMode {
+  return mode ?? getMode();
+}
+
+/** Replace the clipboard, send the paste shortcut, and count pasted chars. */
+async function pasteUnicodeText(
+  text: string,
+  paste_modifiers: string,
+  errors: string[]
+): Promise<number> {
+  const ready = await writeClipboard(Buffer.from(text, "utf8"));
+  if (!ready) {
+    errors.push("clipboard did not update before paste");
+    return 0;
+  }
+  const pasteMods = paste_modifiers
+    .split(/[\s+]+/)
+    .filter(Boolean)
+    .map((mod) => (mod.toLowerCase() === "control" ? "CTRL" : mod.toUpperCase()))
+    .join(" ");
+  const paste = await virtualKeyboard(keyCommands([{ key: "KEY_V", mods: pasteMods }]));
+  if (!paste.ok) {
+    errors.push(paste.error || "paste failed");
+    return 0;
+  }
+  return text.length;
+}
+
+/** Human-mode typing: per-character delays, large wlkey batches, user checks. */
+async function typeHuman(text: string, paste_modifiers: string) {
+  const savedLayout = await captureLayout();
+  const chars = Array.from(text);
+  const delays = typingDelaysMs(text);
+  const errors: string[] = [];
+  let typed = 0;
+  let pasted = 0;
+  let batch: string[] = [];
+  let batchChars = 0;
+  let unicodeBuffer = "";
+
+  const needsPaste = chars.some((ch) => !charSpec(ch).key);
+  const savedClipboard = needsPaste ? await saveClipboard() : null;
+
+  const flushBatch = async (): Promise<boolean> => {
+    if (batch.length === 0) return true;
+    const guard = await guardUserInput();
+    if (!guard.ok) return false;
+    const r = await virtualKeyboard(batch);
+    if (!r.ok) errors.push(r.error || "typing batch failed");
+    else typed += batchChars;
+    batch = [];
+    batchChars = 0;
+    return r.ok;
+  };
+
+  const pasteUnicode = async (): Promise<boolean> => {
+    if (!unicodeBuffer) return true;
+    const guard = await guardUserInput();
+    if (!guard.ok) return false;
+    pasted += await pasteUnicodeText(unicodeBuffer, paste_modifiers, errors);
+    unicodeBuffer = "";
+    return true;
+  };
+
+  let stopped = false;
+  try {
+    outer: for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i]!;
+      const spec = charSpec(ch);
+      if (spec.key) {
+        if (unicodeBuffer) {
+          if (!(await flushBatch()) || !(await pasteUnicode())) { stopped = true; break outer; }
+        }
+        batch.push(...keyCommands([spec]), `sleep ${delays[i] ?? 1}`);
+        batchChars += 1;
+        if (batchChars >= 200) {
+          if (!(await flushBatch())) { stopped = true; break outer; }
+        }
+      } else {
+        if (!(await flushBatch())) { stopped = true; break outer; }
+        unicodeBuffer += ch;
+        if (unicodeBuffer.length >= 40) {
+          if (!(await pasteUnicode())) { stopped = true; break outer; }
+        }
+      }
+    }
+    if (!stopped && !(await flushBatch())) stopped = true;
+    if (!stopped && !(await pasteUnicode())) stopped = true;
+  } finally {
+    if (savedClipboard && !(await restoreClipboard(savedClipboard))) {
+      errors.push("could not restore the previous clipboard");
+    }
+    await restoreLayout(savedLayout);
+  }
+
+  await audit("type_text", { chars: text.length, typed, pasted, mode: "human", interrupted: stopped }, !stopped && errors.length === 0);
+  if (stopped) return fail(`Stopped because the user became active after ${typed} character(s).`);
+  if (errors.length) return fail(errors.join("; "));
+  return textResult(`Typed ${typed} character(s) directly and pasted ${pasted} non-Latin character(s).`);
+}
+
 export function registerInputTools(server: McpServer): void {
+  server.registerTool(
+    "set_mode",
+    {
+      title: "Set input mode",
+      description:
+        "Switch between fast 'agent' input and human-like 'human' timing. The choice persists in the config directory.",
+      inputSchema: z.strictObject({
+        mode: z.enum(["human", "agent"]).describe("Input mode to use for later calls"),
+      }),
+      annotations: { destructiveHint: false },
+    },
+    async ({ mode }) => {
+      setMode(mode);
+      await audit("set_mode", { mode });
+      return textResult(`Input mode set to ${mode}.`);
+    }
+  );
+
+  server.registerTool(
+    "get_mode",
+    {
+      title: "Get input mode",
+      description: "Return the current input mode.",
+      inputSchema: z.strictObject({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const mode = getMode();
+      await audit("get_mode", { mode });
+      return textResult(`Input mode: ${mode}`);
+    }
+  );
+
   server.registerTool(
     "mouse_move",
     {
@@ -150,14 +331,15 @@ export function registerInputTools(server: McpServer): void {
         x: z.number().int().min(0).describe("Absolute X coordinate in logical screen pixels"),
         y: z.number().int().min(0).describe("Absolute Y coordinate in logical screen pixels"),
         smooth: z.boolean().default(true).describe("Animate the movement so it is visible on screen"),
-        duration_ms: z.number().int().min(0).max(3000).default(AGENT_MOVE_DURATION_MS).describe("Animation duration in milliseconds"),
-        steps: z.number().int().min(1).max(40).default(AGENT_CURSOR_STEPS).describe("Number of animation steps"),
+        duration_ms: z.number().int().min(0).max(3000).default(AGENT_MOVE_DURATION_MS).describe("Animation duration in milliseconds (agent mode only)"),
+        steps: z.number().int().min(1).max(40).default(AGENT_CURSOR_STEPS).describe("Number of animation steps (agent mode only)"),
+        mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ x, y, smooth, duration_ms, steps }) => {
-      const result = await moveCursor(x, y, { smooth, durationMs: duration_ms, steps });
-      await audit("mouse_move", { x, y, smooth, duration_ms }, !result.error);
+    async ({ x, y, smooth, duration_ms, steps, mode }) => {
+      const result = await moveCursor(x, y, { smooth, durationMs: duration_ms, steps, mode });
+      await audit("mouse_move", { x, y, smooth, duration_ms, mode: effectiveMode(mode) }, !result.error);
       if (result.error) return fail(result.error);
       return textResult(`Moved cursor ${result.from.join(",")} → ${result.to.join(",")} in ${result.steps} step(s).`);
     }
@@ -176,37 +358,71 @@ export function registerInputTools(server: McpServer): void {
         x: z.number().int().min(0).optional().describe("Optional X coordinate to move to before clicking"),
         y: z.number().int().min(0).optional().describe("Optional Y coordinate to move to before clicking"),
         count: z.number().int().min(1).max(5).default(1).describe("Number of clicks"),
-        backend: z.enum(["auto", "hyprland", "xtest"]).default("auto").describe("Input backend override"),
+        backend: z.enum(["auto", "hyprland", "xtest"]).default("auto").describe("Input backend override (agent mode)"),
+        mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ button, x, y, count, backend }) => {
-      if (x !== undefined && y !== undefined) {
-        const moved = await moveCursor(x, y, { smooth: true });
-        if (moved.error) return fail(moved.error);
-      }
-      await activateAgentCursor();
-      const useXtest = backend === "xtest";
-      const errors: string[] = [];
-      if (useXtest) {
-        for (let i = 0; i < count; i++) {
-          const r = await xtest("button", [MOUSE_BUTTON[button]!, "click"]);
-          if (!r.ok) errors.push(r.error || "XTEST click failed");
-          if (i < count - 1) await sleep(90);
+    async ({ button, x, y, count, backend, mode }) => {
+      const useMode = effectiveMode(mode);
+      if (useMode === "agent") {
+        if (x !== undefined && y !== undefined) {
+          const moved = await moveCursor(x, y, { smooth: true });
+          if (moved.error) return fail(moved.error);
         }
-      } else {
-        const code = MOUSE_BUTTON[button]! + 271; // left=1 -> BTN_LEFT=272
-        const lines: string[] = [];
-        for (let i = 0; i < count; i++) {
-          lines.push(`button ${code} 1`, "sleep 55", `button ${code} 0`);
-          if (i < count - 1) lines.push("sleep 90");
+        const control = await requireControl();
+        if (!control.ok) return fail(control.error);
+        const useXtest = backend === "xtest";
+        const errors: string[] = [];
+        if (useXtest) {
+          for (let i = 0; i < count; i++) {
+            const r = await xtest("button", [MOUSE_BUTTON[button]!, "click"]);
+            if (!r.ok) errors.push(r.error || "XTEST click failed");
+            if (i < count - 1) await sleep(90);
+          }
+        } else {
+          const code = MOUSE_BUTTON[button]! + 271; // left=1 -> BTN_LEFT=272
+          const lines: string[] = [];
+          for (let i = 0; i < count; i++) {
+            lines.push(`button ${code} 1`, "sleep 55", `button ${code} 0`);
+            if (i < count - 1) lines.push("sleep 90");
+          }
+          const r = await virtualPointer(lines);
+          if (!r.ok) errors.push(r.error || "virtual pointer click failed");
         }
-        const r = await virtualPointer(lines);
-        if (!r.ok) errors.push(r.error || "virtual pointer click failed");
+        await audit("mouse_click", { button, x, y, count, backend, useXtest, mode: useMode }, errors.length === 0);
+        if (errors.length) return fail(errors.join("; "));
+        return textResult(`${count} × ${button} click sent via ${useXtest ? "XTEST" : "Wayland virtual pointer"}.`);
       }
-      await audit("mouse_click", { button, x, y, count, backend, useXtest }, errors.length === 0);
-      if (errors.length) return fail(errors.join("; "));
-      return textResult(`${count} × ${button} click sent via ${useXtest ? "XTEST" : "Wayland virtual pointer"}.`);
+
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
+      const from = await currentCursorPosition();
+      const target: [number, number] = x !== undefined && y !== undefined ? [x, y] : from;
+      const extent = await screenExtent();
+      const moved = humanMoveLines(
+        await pointerCoords(from[0], from[1]),
+        await pointerCoords(target[0], target[1]),
+        extent
+      );
+      const t = clickTimings();
+      const code = MOUSE_BUTTON[button]! + 271;
+      const lines: string[] = [...moved.lines];
+      for (let i = 0; i < count; i++) {
+        if (i > 0) lines.push(`sleep ${t.doubleGapMs}`);
+        lines.push(
+          `sleep ${t.preMs}`,
+          `button ${code} 1`,
+          `sleep ${t.holdMs}`,
+          `button ${code} 0`,
+          `sleep ${t.postMs}`
+        );
+      }
+      const r = await virtualPointer(lines);
+      noteAgentMotion(target[0], target[1], moved.durationMs);
+      await audit("mouse_click", { button, x, y, count, mode: useMode }, r.ok);
+      if (!r.ok) return fail(r.error || "virtual pointer click failed");
+      return textResult(`${count} × ${button} click sent with human-like timing.`);
     }
   );
 
@@ -222,21 +438,53 @@ export function registerInputTools(server: McpServer): void {
         amount: z.number().int().min(1).max(20).default(3).describe("Number of wheel steps"),
         x: z.number().int().min(0).optional().describe("Optional X coordinate to move to first"),
         y: z.number().int().min(0).optional().describe("Optional Y coordinate to move to first"),
+        mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ direction, amount, x, y }) => {
-      if (x !== undefined && y !== undefined) {
-        const moved = await moveCursor(x, y, { smooth: true });
-        if (moved.error) return fail(moved.error);
+    async ({ direction, amount, x, y, mode }) => {
+      const useMode = effectiveMode(mode);
+      if (useMode === "agent") {
+        if (x !== undefined && y !== undefined) {
+          const moved = await moveCursor(x, y, { smooth: true });
+          if (moved.error) return fail(moved.error);
+        }
+        const control = await requireControl();
+        if (!control.ok) return fail(control.error);
+        const axis = direction === "up" || direction === "down" ? 0 : 1;
+        const signed = direction === "down" || direction === "right" ? amount : -amount;
+        const r = await virtualPointer([`axis ${axis} ${signed}`]);
+        await audit("mouse_scroll", { direction, amount, x, y, mode: useMode }, r.ok);
+        if (!r.ok) return fail(r.error || "scroll failed");
+        return textResult(`Scrolled ${direction} ${amount} step(s).`);
       }
-      await activateAgentCursor();
+
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
+      if (x !== undefined && y !== undefined) {
+        const from = await currentCursorPosition();
+        const extent = await screenExtent();
+        const moved = humanMoveLines(
+          await pointerCoords(from[0], from[1]),
+          await pointerCoords(x, y),
+          extent
+        );
+        const moveResult = await virtualPointer(moved.lines);
+        if (!moveResult.ok) return fail(moveResult.error || "move before scroll failed");
+        noteAgentMotion(x, y, moved.durationMs);
+      }
       const axis = direction === "up" || direction === "down" ? 0 : 1;
-      const signed = direction === "down" || direction === "right" ? amount : -amount;
-      const r = await virtualPointer([`axis ${axis} ${signed}`]);
-      await audit("mouse_scroll", { direction, amount, x, y }, r.ok);
+      const step = direction === "down" || direction === "right" ? 1 : -1;
+      const gaps = scrollNotches(amount);
+      const lines: string[] = [];
+      for (let i = 0; i < amount; i++) {
+        if (i > 0) lines.push(`sleep ${gaps[i - 1] ?? 100}`);
+        lines.push(`axis ${axis} ${step}`);
+      }
+      const r = await virtualPointer(lines);
+      await audit("mouse_scroll", { direction, amount, x, y, mode: useMode }, r.ok);
       if (!r.ok) return fail(r.error || "scroll failed");
-      return textResult(`Scrolled ${direction} ${amount} step(s).`);
+      return textResult(`Scrolled ${direction} ${amount} step(s) with human-like pauses.`);
     }
   );
 
@@ -253,19 +501,53 @@ export function registerInputTools(server: McpServer): void {
         to_x: z.number().int().min(0).describe("End X coordinate"),
         to_y: z.number().int().min(0).describe("End Y coordinate"),
         button: z.enum(["left", "middle", "right"]).default("left").describe("Button to hold during drag"),
-        duration_ms: z.number().int().min(0).max(3000).default(500).describe("Drag duration"),
+        duration_ms: z.number().int().min(0).max(3000).default(500).describe("Drag duration (agent mode only)"),
+        mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ from_x, from_y, to_x, to_y, button, duration_ms }) => {
-      const moved = await moveCursor(from_x, from_y, { smooth: true });
-      if (moved.error) return fail(moved.error);
-      await activateAgentCursor();
+    async ({ from_x, from_y, to_x, to_y, button, duration_ms, mode }) => {
+      const useMode = effectiveMode(mode);
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
       const code = MOUSE_BUTTON[button]! + 271;
       const extent = await screenExtent();
-      const path = movementLines([from_x, from_y], [to_x, to_y], 20, duration_ms, extent);
+
+      if (useMode === "human") {
+        const current = await currentCursorPosition();
+        const startMove = humanMoveLines(
+          await pointerCoords(current[0], current[1]),
+          await pointerCoords(from_x, from_y),
+          extent
+        );
+        const dragMove = humanMoveLines(
+          await pointerCoords(from_x, from_y),
+          await pointerCoords(to_x, to_y),
+          extent
+        );
+        const r = await virtualPointer([
+          ...startMove.lines,
+          `button ${code} 1`,
+          ...dragMove.lines,
+          `button ${code} 0`,
+        ]);
+        noteAgentMotion(to_x, to_y, startMove.durationMs + dragMove.durationMs);
+        await audit("mouse_drag", { from_x, from_y, to_x, to_y, button, mode: useMode }, r.ok);
+        if (!r.ok) return fail(r.error || "drag failed");
+        return textResult(`Dragged ${button} button from ${from_x},${from_y} to ${to_x},${to_y} with a human-like path.`);
+      }
+
+      const moved = await moveCursor(from_x, from_y, { smooth: true });
+      if (moved.error) return fail(moved.error);
+      const path = movementLines(
+        await pointerCoords(from_x, from_y),
+        await pointerCoords(to_x, to_y),
+        20,
+        duration_ms,
+        extent
+      );
       const r = await virtualPointer([`button ${code} 1`, ...path, `button ${code} 0`]);
-      await audit("mouse_drag", { from_x, from_y, to_x, to_y, button }, r.ok);
+      await audit("mouse_drag", { from_x, from_y, to_x, to_y, button, mode: useMode }, r.ok);
       if (!r.ok) return fail(r.error || "drag failed");
       return textResult(`Dragged ${button} button from ${from_x},${from_y} to ${to_x},${to_y}.`);
     }
@@ -296,17 +578,31 @@ export function registerInputTools(server: McpServer): void {
         keys: z.array(z.string().min(1)).min(1).max(6).describe("Keys; modifier names first, main key last"),
         hold_ms: z.number().int().min(0).max(5000).default(0).describe("Hold duration; 0 sends a normal press+release"),
         window: z.string().default("activewindow").describe("Hyprland window selector, defaults to active window"),
+        mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ keys, hold_ms, window }) => {
-      await activateAgentCursor();
-      const modsList = keys.filter((k) => MODS.has(k.toLowerCase())).map(hyprMod).filter(Boolean);
-      const mainKey = keys[keys.length - 1]!;
-      const mods = [...new Set(modsList)].join(" ");
-      const key = hyprKey(mainKey);
-      const result = await virtualKeyboard(keyCommands([{ key, mods }], hold_ms));
-      await audit("press_key", { keys, hold_ms, window });
+    async ({ keys, hold_ms, window, mode }) => {
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
+      const spec = pressKeySpec(keys);
+      const { key, mods } = spec;
+      const useMode = effectiveMode(mode);
+      let commands: string[];
+      if (useMode === "human" && mods) {
+        const downs = modDowns(mods);
+        commands = [];
+        for (const down of downs) {
+          commands.push(down, `sleep ${40 + Math.floor(Math.random() * 81)}`);
+        }
+        if (hold_ms > 0) commands.push(`down ${key}`, `sleep ${hold_ms}`, `up ${key}`);
+        else commands.push(`tap ${key}`);
+        for (const down of [...downs].reverse()) commands.push(down.replace(/^down /, "up "));
+      } else {
+        commands = keyCommands([{ key, mods }], hold_ms);
+      }
+      const result = await virtualKeyboard(commands);
+      await audit("press_key", { keys, hold_ms, window, mode: useMode });
       if (!result.ok) return fail(result.error || "key send failed");
       return textResult(`Sent ${[mods, key].filter(Boolean).join("+")} to the focused window.`);
     }
@@ -328,19 +624,25 @@ export function registerInputTools(server: McpServer): void {
           .max(40)
           .default(PASTE_MODIFIERS)
           .describe("Modifiers used to paste non-Latin text; use 'ctrl shift' in terminals such as kitty"),
+        mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ text, chunk_size, paste_modifiers }) => {
+    async ({ text, chunk_size, paste_modifiers, mode }) => {
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
+      const useMode = effectiveMode(mode);
+      if (useMode === "human") return await typeHuman(text, paste_modifiers);
       const savedLayout = await captureLayout();
-      await activateAgentCursor();
-      try {
-        const errors: string[] = [];
-        let typed = 0;
-        let pasted = 0;
-        let buffer: Array<{ key: string; mods: string }> = [];
-        let unicodeBuffer = "";
+      const needsPaste = Array.from(text).some((ch) => !charSpec(ch).key);
+      const savedClipboard = needsPaste ? await saveClipboard() : null;
+      const errors: string[] = [];
+      let typed = 0;
+      let pasted = 0;
+      let buffer: Array<{ key: string; mods: string }> = [];
+      let unicodeBuffer = "";
 
+      try {
         const flushBuffer = async () => {
           if (buffer.length === 0) return;
           const r = await virtualKeyboard(keyCommands(buffer, 0, TYPE_GAP_MS));
@@ -351,31 +653,7 @@ export function registerInputTools(server: McpServer): void {
         };
         const flushUnicode = async () => {
           if (!unicodeBuffer) return;
-          const before = await runCommand("wl-paste", ["--no-newline"]);
-          // wl-copy stays alive to own the selection, so launch it detached instead of awaiting it.
-          const copyPid = spawnDetachedWithInput("wl-copy", [], unicodeBuffer);
-          // wl-copy forks asynchronously; wait until the selection actually changes
-          // before sending the paste shortcut, otherwise the old clipboard is pasted.
-          let clipboardReady = false;
-          for (let attempt = 0; attempt < 20; attempt++) {
-            await sleep(30);
-            const current = await runCommand("wl-paste", ["--no-newline"]);
-            if (current.stdout === unicodeBuffer) {
-              clipboardReady = true;
-              break;
-            }
-          }
-          if (!clipboardReady) errors.push("clipboard did not update before paste");
-          const pasteMods = paste_modifiers
-            .split(/[\s+]+/)
-            .filter(Boolean)
-            .map((mod) => (mod.toLowerCase() === "control" ? "CTRL" : mod.toUpperCase()))
-            .join(" ");
-          const paste = await virtualKeyboard(keyCommands([{ key: "KEY_V", mods: pasteMods }]));
-          if (copyPid < 0) errors.push("wl-copy failed");
-          if (!paste.ok) errors.push(paste.error || "paste failed");
-          else pasted += unicodeBuffer.length;
-          if (before.stdout) spawnDetachedWithInput("wl-copy", [], before.stdout);
+          pasted += await pasteUnicodeText(unicodeBuffer, paste_modifiers, errors);
           unicodeBuffer = "";
         };
 
@@ -395,13 +673,19 @@ export function registerInputTools(server: McpServer): void {
         }
         await flushBuffer();
         await flushUnicode();
-        await audit("type_text", { chars: text.length, typed, pasted, layout_restored: savedLayout });
-        if (errors.length) return fail(errors.join("; "));
-        return textResult(`Typed ${typed} character(s) directly and pasted ${pasted} non-Latin character(s).`);
       } finally {
+        if (savedClipboard && !(await restoreClipboard(savedClipboard))) {
+          errors.push("could not restore the previous clipboard");
+        }
         // If a layout switch was needed for non-Latin text, put it back.
         await restoreLayout(savedLayout);
       }
+      await audit("type_text", {
+        chars: text.length, typed, pasted, layout_restored: savedLayout,
+        clipboard_restored: !errors.some((e) => e.includes("clipboard")), mode: useMode,
+      });
+      if (errors.length) return fail(errors.join("; "));
+      return textResult(`Typed ${typed} character(s) directly and pasted ${pasted} non-Latin character(s).`);
     }
   );
 
@@ -450,7 +734,8 @@ export function registerInputTools(server: McpServer): void {
       annotations: { destructiveHint: false },
     },
     async () => {
-      await activateAgentCursor();
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
       await audit("flash_cursor", {});
       return textResult("Agent cursor activated; it will revert to the user cursor after the idle timeout.");
     }

@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import {
   ALLOWED_ROOTS, AUDIT_ENABLED, AUDIT_FILE, EDITAGENT_DIR,
   CONFIG_DIR, DISABLE_FILE, REQUIRE_CONFIRM, SHELL_ALLOWLIST,
   USER_IDLE_MS, AGENT_APP_IDLE_MS, PERMISSION_NOTIFY_ENABLED,
-  audit, isDisabled,
+  audit, getMode, isDisabled,
 } from "../config.js";
 import { fail, runCommand, textResult, truncate } from "../lib.js";
 
@@ -36,6 +36,7 @@ export function registerSafetyTools(server: McpServer): void {
         server: "computer-use-mcp-server",
         version: "1.0.0",
         disabled: isDisabled(),
+        mode: getMode(),
         config_dir: CONFIG_DIR,
         audit_enabled: AUDIT_ENABLED,
         audit_file: AUDIT_FILE,
@@ -57,22 +58,21 @@ export function registerSafetyTools(server: McpServer): void {
   server.registerTool(
     "set_enabled",
     {
-      title: "Enable or disable computer control",
+      title: "Disable computer control",
       description:
         "Global kill switch. Disable blocks every tool except status, audit and this one. " +
-        "Instant and persistent: set_enabled({enabled: false}).",
+        "Only enabled:false is accepted; re-enable by deleting the disabled file manually.",
       inputSchema: z.strictObject({ enabled: z.boolean().describe("false to block all control tools immediately") }),
       annotations: { destructiveHint: true },
     },
     async ({ enabled }) => {
       try {
         if (enabled) {
-          if (existsSync(DISABLE_FILE)) await rm(DISABLE_FILE);
-        } else {
-          await writeFile(DISABLE_FILE, `disabled at ${new Date().toISOString()}\n`, "utf8");
+          return fail(`Re-enable manually: delete ${DISABLE_FILE}`);
         }
+        await writeFile(DISABLE_FILE, `disabled at ${new Date().toISOString()}\n`, "utf8");
         await audit("set_enabled", { enabled });
-        return textResult(`Computer control ${enabled ? "enabled" : "disabled"}.`);
+        return textResult(`Computer control disabled. Re-enable manually: delete ${DISABLE_FILE}`);
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
       }

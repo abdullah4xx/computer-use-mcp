@@ -5,6 +5,8 @@ import {
   AGENT_BURST_MS,
   PERMISSION_NOTIFY_ENABLED,
   PERMISSION_NOTIFY_MS,
+  RESPECT_USER_INPUT,
+  USER_ACTIVE_WINDOW_MS,
   USER_IDLE_MAX_WAIT_MS,
   USER_IDLE_MS,
   audit,
@@ -36,6 +38,8 @@ let lastKeyAt = 0;
 let permissionNotified = false;
 let notificationId: number | null = null;
 let notificationTimer: ReturnType<typeof setTimeout> | null = null;
+let notificationRetryId: number | null = null;
+let notificationRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let lastAgentActivityAt = 0;
 
 /** Install the keyboard hook once per compositor lifetime. */
@@ -50,7 +54,7 @@ if not _G.computer_use_activity_hook then
     local s = io.open(${luaString(KEY_SUPPRESS)}, "r")
     if s then s:close(); return end
     local f = io.open(${luaString(KEY_TOUCH)}, "w")
-    if f then f:write(tostring(code) .. " " .. tostring(state)); f:close() end
+    if f then f:write(tostring(os.time())); f:close() end
   end)
 end
 `.trim();
@@ -118,18 +122,56 @@ export function lastUserActivityAt(): number {
   return Math.max(lastUserMoveAt, lastKeyAt);
 }
 
+/** True when the user typed or moved the mouse very recently. */
+export function userInputActive(windowMs = USER_ACTIVE_WINDOW_MS): boolean {
+  return Date.now() - lastUserActivityAt() < windowMs;
+}
+
+/** Dismiss the "I'm using your computer" notice as soon as the user takes over. */
+export async function dismissPermissionNotice(): Promise<void> {
+  await closeDesktopNotification();
+}
+
+/**
+ * Refuse an agent action while the user is actively typing or moving the mouse.
+ * Waits briefly for a natural pause; if the user keeps going, the caller must abort
+ * instead of stealing focus or sending input.
+ */
+export async function guardUserInput(): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!RESPECT_USER_INPUT) return { ok: true };
+  await ensureActivityHooks();
+  await Promise.all([sampleMouse(), sampleKeyboard()]);
+  if (!userInputActive()) return { ok: true };
+
+  // The user is here: get rid of the notice immediately, then give them a short
+  // grace period to pause before deciding the action is unsafe.
+  await dismissPermissionNotice();
+  const idle = await waitForUserIdle(USER_IDLE_MAX_WAIT_MS, USER_ACTIVE_WINDOW_MS);
+  await Promise.all([sampleMouse(), sampleKeyboard()]);
+  if (!idle || userInputActive()) {
+    const reason = "User is actively typing or moving the mouse; agent input skipped.";
+    await audit("user_input_guard", { blocked: true, reason });
+    return { ok: false, reason };
+  }
+  await audit("user_input_guard", { blocked: false });
+  return { ok: true };
+}
+
 /**
  * Block until the user has stopped moving/typing for USER_IDLE_MS.
  * Returns true when idle, false if the maximum wait was reached.
  */
-export async function waitForUserIdle(maxWaitMs = USER_IDLE_MAX_WAIT_MS): Promise<boolean> {
+export async function waitForUserIdle(
+  maxWaitMs = USER_IDLE_MAX_WAIT_MS,
+  quietMs = USER_IDLE_MS
+): Promise<boolean> {
   await ensureActivityHooks();
   const start = Date.now();
   const initialIdleAgeMs = Date.now() - lastUserActivityAt();
   let idle = false;
   while (Date.now() - start < maxWaitMs) {
     await Promise.all([sampleMouse(), sampleKeyboard()]);
-    if (Date.now() - lastUserActivityAt() >= USER_IDLE_MS) {
+    if (Date.now() - lastUserActivityAt() >= quietMs) {
       idle = true;
       break;
     }
@@ -151,6 +193,11 @@ async function closeDesktopNotification(): Promise<void> {
     clearTimeout(notificationTimer);
     notificationTimer = null;
   }
+  if (notificationRetryTimer) {
+    clearTimeout(notificationRetryTimer);
+    notificationRetryTimer = null;
+  }
+  notificationRetryId = null;
   if (notificationId === null) return;
   const id = notificationId;
   notificationId = null;
@@ -194,6 +241,23 @@ export async function requestDesktopPermission(): Promise<boolean> {
     if (notificationId !== null) {
       notificationTimer = setTimeout(() => void closeDesktopNotification(), PERMISSION_NOTIFY_MS);
       notificationTimer.unref();
+      // Some notification daemons acknowledge CloseNotification but keep the
+      // banner until a second call. Retry once shortly after the first.
+      notificationRetryId = notificationId;
+      notificationRetryTimer = setTimeout(() => {
+        const id = notificationRetryId;
+        notificationRetryId = null;
+        notificationRetryTimer = null;
+        if (id === null) return;
+        void runCommand("gdbus", [
+          "call", "--session",
+          "--dest", "org.freedesktop.Notifications",
+          "--object-path", "/org/freedesktop/Notifications",
+          "--method", "org.freedesktop.Notifications.CloseNotification",
+          String(id),
+        ], { timeoutMs: 5000 });
+      }, PERMISSION_NOTIFY_MS + 1000);
+      notificationRetryTimer.unref();
     }
     if (!sent) await audit("request_permission", { ok: false, stderr: r.stderr.trim() });
   } catch (error) {

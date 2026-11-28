@@ -14,7 +14,8 @@
     "build:protocols": "wayland-scanner client-header protocol/wlr-virtual-pointer-unstable-v1.xml protocol/wlr-virtual-pointer-unstable-v1-client.h && wayland-scanner private-code protocol/wlr-virtual-pointer-unstable-v1.xml protocol/wlr-virtual-pointer-unstable-v1-code.c && wayland-scanner client-header protocol/virtual-keyboard-unstable-v1.xml protocol/virtual-keyboard-unstable-v1-client.h && wayland-scanner private-code protocol/virtual-keyboard-unstable-v1.xml protocol/virtual-keyboard-unstable-v1-code.c",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "test:human": "tsx scripts/human-test.ts"
   },
   "engines": {
     "node": ">=20.3"
