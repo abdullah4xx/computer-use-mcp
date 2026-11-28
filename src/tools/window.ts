@@ -124,7 +124,7 @@ async function activeAddress(): Promise<string | null> {
   }
 }
 
-async function focusSelector(selector: string): Promise<string | null> {
+export async function focusSelector(selector: string): Promise<string | null> {
   const resolved = await resolveWindowStrict(selector);
   if (!resolved.ok) return resolved.error;
   const target = resolved.target;

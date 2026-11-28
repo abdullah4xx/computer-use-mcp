@@ -15,6 +15,7 @@ import {
 import { guardUserInput, noteAgentMotion, waitForUserIdle } from "../activity.js";
 import { restoreClipboard, saveClipboard, writeClipboard } from "../clipboard.js";
 import { clickTimings, scrollNotches, typingDelaysMs } from "../human.js";
+import { focusSelector } from "./window.js";
 import { captureLayout, restoreLayout } from "../session.js";
 import {
   currentCursorPosition,
@@ -585,6 +586,10 @@ export function registerInputTools(server: McpServer): void {
     async ({ keys, hold_ms, window, mode }) => {
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
+      if (window.trim().toLowerCase() !== "activewindow") {
+        const focusError = await focusSelector(window);
+        if (focusError) return fail(focusError);
+      }
       const spec = pressKeySpec(keys);
       const { key, mods } = spec;
       const useMode = effectiveMode(mode);
