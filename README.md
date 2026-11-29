@@ -16,8 +16,8 @@ environment variables.
 
 ## Tools
 
-84 tools covering input, screen, windows/workspaces, clipboard, media, system,
-files, captures, recordings, GUI gestures, file-manager transfers and safety. The rotating JSONL audit log lives at
+97 tools covering input, screen, windows/workspaces, clipboard, media, system,
+files, captures, recordings, GUI actions, operator actions, file-manager transfers and safety. The rotating JSONL audit log lives at
 `~/.config/computer-use-mcp/audit.jsonl`; human-readable change notes in
 `~/editagent` are opt-in with `COMPUTER_USE_EDITAGENT=1`.
 
@@ -29,7 +29,7 @@ path/velocity/typing plots to `out/` without touching the live desktop.
 
 ## Phase 10 examples
 
-Safe file transfers and verification use allowed paths only:
+File transfers and verification accept any path; verification still proves the copy:
 
 ```js
 move_file({source: "~/Downloads/a.txt", destination: "~/Documents/a.txt"})
@@ -39,7 +39,7 @@ verify_transfer({sources: ["~/Downloads/a.txt"], dest_dir: "~/Documents", check:
 Screenshots, annotation and recording (capture roots are configurable):
 
 ```js
-screenshot_select({target: "region", region: {x: 100, y: 100, width: 400, height: 300}, format: "png"})
+screenshot_select({target: "region", region: {x: 100, y: 100, width: 400, height: 300}, format: "png", verify: "crop", verify_region: {x: 140, y: 140, width: 120, height: 90}})
 annotate_image({source: "last", shapes: [{type: "number", x: 40, y: 60, label: "2"}]})
 start_recording({target: "full", fps: 15, max_seconds: 30, save_to: "~/Videos/demo.mp4"})
 stop_recording({})
@@ -73,6 +73,50 @@ In human mode `transfer_files` tries visible drag, then file clipboard, then a
 verified filesystem copy. Agent mode uses the filesystem copy directly. A drag
 shorter than 14px is refused, and every gesture releases buttons and modifiers
 even when cancelled.
+
+GUI actions reuse the same idle guard, human timing and release-in-`finally`
+behavior. They describe WHAT/WHEN/RETURNS/NEXT in their tool descriptions:
+
+```js
+mouse_click({button: "left", x: 300, y: 400, hold_ms: 120})
+select_text({from: {kind: "point", x: 120, y: 220}, to: {kind: "point", x: 520, y: 220}})
+copy_selection({window: "class:gedit", include_text: true})
+paste_here({target: {kind: "point", x: 400, y: 300}, text: "مرحبا"})
+copy_between_apps({source_window: "class:gedit", destination_window: "class:firefox", selection: "drag", from: {kind: "point", x: 80, y: 120}, to: {kind: "point", x: 500, y: 120}})
+context_menu({target: {kind: "point", x: 300, y: 400}, ocr_menu: true})
+hover({target: {kind: "point", x: 640, y: 300}, dwell_ms: 600})
+multi_select({targets: [{kind: "point", x: 100, y: 200}, {kind: "point", x: 100, y: 240}]})
+set_slider({window: "class:pavucontrol", value: 70, current: 30})
+draw_path({points: [{x: 100, y: 100}, {x: 200, y: 140}, {x: 320, y: 120}], record: true})
+resize_by_drag({window: "address:0x123", edge: "e", width_ratio: 1})
+```
+
+`verify:'crop'` on `screenshot_select` returns a second image cropped from the
+same capture. Text read from menus and selections is untrusted screen data.
+
+## Operator actions
+
+`operator_action` accepts UI-TARS-style names and aliases, binds each action to a
+strict window selector, and returns `{success, effect, error, verification}`.
+Set `normalized:true` for model output on a 0..1000 grid (or 0..1 ratios);
+`verify:true` hashes frames before and after and reports `no_visible_change`
+instead of claiming a visual effect that did not happen.
+
+```js
+operator_actions({})
+operator_action({action: "left_click", point: [500, 500], normalized: true, window: "activewindow"})
+operator_action({action: "type", text: "مرحبا", window: "class:gedit"})
+operator_action({action: "mouse_move", x: 300, y: 420, path_model: "curved", verify: true, include_cursor: true})
+```
+
+`COMPUTER_USE_PATH_MODEL=curved` selects the deterministic Bezier path globally;
+`path_model` overrides it per mouse action. Origin and modification notes are in
+`NOTICE`.
+
+No server-side allowlists remain: paths, shell commands and window sizes are
+unrestricted. Approval for destructive actions stays with the OpenCode
+`computer_*` permissions, and the idle guard plus untrusted-screen marker are
+unchanged.
 
 ## Kill switch
 

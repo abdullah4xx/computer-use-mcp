@@ -3,11 +3,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import {
-  ALLOW_WINDOW_MAXIMIZE, ALLOWED_ROOTS, AUDIT_ENABLED, AUDIT_FILE, EDITAGENT_DIR,
+  ALLOW_WINDOW_MAXIMIZE, AUDIT_ENABLED, AUDIT_FILE, EDITAGENT_DIR,
   CONFIG_DIR, DISABLE_FILE, DRIFT_CHECK, DRIFT_STRIKES, DRIFT_TOLERANCE_PX,
   HELPER_CHUNK_MS, HUMAN_IDLE, HUMAN_MAX_TOTAL_MS, HUMAN_PASTE_THRESHOLD, HUMAN_PATH_MODEL,
   HUMAN_PERSONA_NAME, HUMAN_SEED, HUMAN_TYPOS, POINTER_MODE, REQUIRE_CONFIRM, SCREEN_EXTENT_CACHE_MS,
-  SHELL_ALLOWLIST, USER_IDLE_MS, AGENT_APP_IDLE_MS, PERMISSION_NOTIFY_ENABLED,
+  USER_IDLE_MS, AGENT_APP_IDLE_MS, PERMISSION_NOTIFY_ENABLED,
   WINDOW_MAX_WIDTH_RATIO, audit, getMode, humanDataStatus, isDisabled,
 } from "../config.js";
 import { FULL_GUIDE } from "../guide.js";
@@ -67,8 +67,8 @@ export function registerSafetyTools(server: McpServer): void {
           allow_maximize: ALLOW_WINDOW_MAXIMIZE,
           window_max_width_ratio: WINDOW_MAX_WIDTH_RATIO,
         },
-        shell_allowlist: SHELL_ALLOWLIST ?? null,
-        allowed_roots: ALLOWED_ROOTS,
+        path_policy: "unrestricted",
+        shell_policy: "unrestricted",
         distinct_agent_cursor: caps.gsettings,
         capabilities: caps,
       };

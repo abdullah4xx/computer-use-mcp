@@ -589,6 +589,284 @@ export async function performKeyPress(request: KeyPressRequest): Promise<{
   };
 }
 
+export interface ClickRequest {
+  button?: "left" | "middle" | "right";
+  x?: number;
+  y?: number;
+  count?: number;
+  backend?: "auto" | "hyprland" | "xtest";
+  choices?: number;
+  context?: string;
+  mode?: InputMode;
+  /** Hold the button for this many milliseconds; 0 uses the modelled dwell. */
+  hold_ms?: number;
+}
+
+/**
+ * Shared click implementation used by mouse_click and every GUI action tool.
+ * It keeps the same idle guard, focus rules, human timing and audit entry.
+ */
+export async function performMouseClick(request: ClickRequest): Promise<{
+  ok: boolean;
+  error?: string;
+  fallback?: string;
+  useXtest?: boolean;
+  decision_ms?: number;
+  hover_ms?: number;
+  link_ms?: number;
+  hold_ms?: number;
+}> {
+  const {
+    button = "left", x, y, count = 1, backend = "auto",
+    choices = 1, context, mode, hold_ms = 0,
+  } = request;
+  const useMode = effectiveMode(mode);
+  const explicitHold = Math.max(0, Math.min(5000, Math.round(hold_ms)));
+
+  if (useMode === "agent") {
+    if (x !== undefined && y !== undefined) {
+      const moved = await moveCursor(x, y, { smooth: true, mode: useMode });
+      if (moved.error) return { ok: false, error: moved.error };
+    }
+    const control = await requireControl();
+    if (!control.ok) return { ok: false, error: control.error };
+    const useXtest = backend === "xtest";
+    const errors: string[] = [];
+    const hold = explicitHold > 0 ? explicitHold : 55;
+    if (useXtest) {
+      for (let i = 0; i < count; i++) {
+        const r = await xtest("button", [MOUSE_BUTTON[button]!, "click"]);
+        if (!r.ok) errors.push(r.error || "XTEST click failed");
+        if (i < count - 1) await sleep(90);
+      }
+    } else {
+      const code = MOUSE_BUTTON[button]! + 271; // left=1 -> BTN_LEFT=272
+      const lines: string[] = ["reset"];
+      let elapsed = 0;
+      for (let i = 0; i < count; i++) {
+        if (i > 0) { lines.push("sleep 90"); elapsed += 90; }
+        lines.push(`time ${elapsed}`, `button ${code} 1`, `sleep ${hold}`);
+        elapsed += hold;
+        lines.push(`time ${elapsed}`, `button ${code} 0`);
+      }
+      const r = await virtualPointer(lines);
+      if (!r.ok) errors.push(r.error || "virtual pointer click failed");
+    }
+    await audit("mouse_click", {
+      button, x, y, count, backend, useXtest, mode: useMode, hold_ms: explicitHold,
+    }, errors.length === 0);
+    return {
+      ok: errors.length === 0,
+      error: errors.length ? errors.join("; ") : undefined,
+      useXtest, hold_ms: hold,
+    };
+  }
+
+  const control = await requireControl();
+  if (!control.ok) return { ok: false, error: control.error };
+  await humanMicroBreak();
+  const session = humanSession();
+  const practice = practiceFactorFor(context || "global", session.rng);
+  const from = await currentCursorPosition();
+  const extent = await screenExtent();
+  const targetResult = x !== undefined && y !== undefined ? await checkedTarget(x, y) : from;
+  if (typeof targetResult === "string") return { ok: false, error: targetResult };
+  const target: [number, number] = targetResult;
+  const moved = x !== undefined && y !== undefined
+    ? await humanNavigate(target, extent, 14, [], session.factor * practice)
+    : await humanIdleDrift(from, extent);
+  if (!moved.ok) return { ok: false, error: moved.error || "move before click failed" };
+  const hovered = x !== undefined && y !== undefined ? await humanHover(target, extent) : null;
+  if (hovered && !hovered.ok) return { ok: false, error: hovered.error || "hover before click failed" };
+  const contextRng = session.rng.fork(0x434c4943);
+  const t = planClickTimings(contextRng, session.persona, choices);
+  const linkMs = contextRng.int(100, 250);
+  const hold = explicitHold > 0 ? explicitHold : t.holdMs;
+  const code = MOUSE_BUTTON[button]! + 271;
+  const lines: string[] = ["reset"];
+  let elapsed = 0;
+  lines.push(`sleep ${linkMs}`);
+  elapsed += linkMs;
+  for (let i = 0; i < count; i++) {
+    if (i > 0) { lines.push(`sleep ${t.doubleGapMs}`); elapsed += t.doubleGapMs; }
+    lines.push(`sleep ${t.preMs}`);
+    elapsed += t.preMs;
+    lines.push(`time ${elapsed}`, `button ${code} 1`, `sleep ${hold}`);
+    elapsed += hold;
+    lines.push(`time ${elapsed}`, `button ${code} 0`, `sleep ${t.postMs}`);
+    elapsed += t.postMs;
+  }
+  const r = await virtualPointer(lines);
+  noteAgentMotion(target[0], target[1], moved.durationMs);
+  if (x === undefined || y === undefined) advanceSession(session);
+  await audit("mouse_click", {
+    button, x, y, count, mode: useMode, fallback: moved.fallback,
+    choices, context, decision_ms: t.preMs, hover_ms: hovered?.durationMs ?? 0,
+    link_ms: linkMs, hold_ms: hold,
+  }, r.ok);
+  return {
+    ok: r.ok,
+    error: r.ok ? undefined : (r.error || "virtual pointer click failed"),
+    fallback: moved.fallback,
+    decision_ms: t.preMs,
+    hover_ms: hovered?.durationMs ?? 0,
+    link_ms: linkMs,
+    hold_ms: hold,
+  };
+}
+
+export interface ScrollRequest {
+  direction: "up" | "down" | "left" | "right";
+  amount?: number;
+  x?: number;
+  y?: number;
+  mode?: InputMode;
+}
+
+/** Shared scroll implementation used by mouse_scroll and the operator layer. */
+export async function performMouseScroll(request: ScrollRequest): Promise<{ ok: boolean; error?: string }> {
+  const { direction, amount = 3, x, y, mode } = request;
+  const useMode = effectiveMode(mode);
+  if (useMode === "agent") {
+    if (x !== undefined && y !== undefined) {
+      const moved = await moveCursor(x, y, { smooth: true });
+      if (moved.error) return { ok: false, error: moved.error };
+    }
+    const control = await requireControl();
+    if (!control.ok) return { ok: false, error: control.error };
+    const axis = direction === "up" || direction === "down" ? 0 : 1;
+    const signed = direction === "down" || direction === "right" ? amount : -amount;
+    const r = await virtualPointer(["reset", "time 0", `axis ${axis} ${signed}`, `axis_stop ${axis}`]);
+    await audit("mouse_scroll", { direction, amount, x, y, mode: useMode }, r.ok);
+    return { ok: r.ok, error: r.ok ? undefined : (r.error || "scroll failed") };
+  }
+
+  const control = await requireControl();
+  if (!control.ok) return { ok: false, error: control.error };
+  await humanMicroBreak();
+  if (x !== undefined && y !== undefined) {
+    const target = await checkedTarget(x, y);
+    if (typeof target === "string") return { ok: false, error: target };
+    const moved = await humanNavigate(target, await screenExtent(), 18);
+    if (!moved.ok) return { ok: false, error: moved.error || "move before scroll failed" };
+  }
+  const axis = direction === "up" || direction === "down" ? 0 : 1;
+  const step = direction === "down" || direction === "right" ? 1 : -1;
+  const gaps = scrollNotches(amount);
+  const lines: string[] = ["reset"];
+  let elapsed = 0;
+  for (let i = 0; i < amount; i++) {
+    if (i > 0) {
+      const gap = gaps[i - 1] ?? 100;
+      lines.push(`sleep ${gap}`);
+      elapsed += gap;
+    }
+    lines.push(`time ${elapsed}`, `axis ${axis} ${step}`);
+  }
+  // F3: one axis_stop for the whole batch, never after each notch.
+  elapsed += 12;
+  lines.push(`time ${elapsed}`, `axis_stop ${axis}`);
+  const r = await virtualPointer(lines);
+  advanceSession(humanSession());
+  await audit("mouse_scroll", { direction, amount, x, y, mode: useMode }, r.ok);
+  return { ok: r.ok, error: r.ok ? undefined : (r.error || "scroll failed") };
+}
+
+export interface TypeRequest {
+  text: string;
+  chunk_size?: number;
+  paste_modifiers?: string;
+  how?: TypingHow;
+  humanize_errors?: boolean;
+  mode?: InputMode;
+}
+
+/** Shared type_text implementation used by the public tool and operator layer. */
+export async function performTypeText(request: TypeRequest): Promise<{
+  ok: boolean; error?: string; typed?: number; pasted?: number; mode: InputMode;
+}> {
+  const {
+    text, chunk_size = 12, paste_modifiers = PASTE_MODIFIERS,
+    how, humanize_errors, mode,
+  } = request;
+  const control = await requireControl();
+  if (!control.ok) return { ok: false, error: control.error, mode: effectiveMode(mode) };
+  const useMode = effectiveMode(mode);
+  if (useMode === "human") {
+    const result = await typeHuman(text, paste_modifiers, how ?? "auto", humanize_errors ?? HUMAN_TYPOS);
+    // typeHuman returns an MCP tool result; map it back to the shared contract.
+    const message = result.content.map((c) => ("text" in c ? c.text : "")).join(" ");
+    return {
+      ok: !("isError" in result && result.isError),
+      error: "isError" in result && result.isError ? message : undefined,
+      mode: useMode,
+    };
+  }
+  const savedLayout = await captureLayout();
+  const needsPaste = Array.from(text).some((ch) => !charSpec(ch).key);
+  const savedClipboard = needsPaste ? await saveClipboard() : null;
+  const errors: string[] = [];
+  let typed = 0;
+  let pasted = 0;
+  let buffer: Array<{ key: string; mods: string }> = [];
+  let unicodeBuffer = "";
+
+  try {
+    const flushBuffer = async () => {
+      if (buffer.length === 0) return;
+      const r = await virtualKeyboard(keyCommands(buffer, 0, TYPE_GAP_MS));
+      if (!r.ok) errors.push(r.error || "typing batch failed");
+      else typed += buffer.length;
+      buffer = [];
+      await sleep(25);
+    };
+    const flushUnicode = async () => {
+      if (unicodeBuffer) {
+        pasted += await pasteUnicodeText(unicodeBuffer, paste_modifiers, errors);
+        unicodeBuffer = "";
+      }
+    };
+    for (const ch of text) {
+      const spec = charSpec(ch);
+      if (spec.key) {
+        if (unicodeBuffer) await flushUnicode();
+        buffer.push(spec);
+        if (buffer.length >= chunk_size) await flushBuffer();
+      } else {
+        await flushBuffer();
+        unicodeBuffer += ch;
+        if (unicodeBuffer.length >= 40) await flushUnicode();
+      }
+    }
+    await flushBuffer();
+    await flushUnicode();
+  } finally {
+    if (savedClipboard && !(await restoreClipboard(savedClipboard))) {
+      errors.push("could not restore the previous clipboard");
+    }
+    await restoreLayout(savedLayout);
+  }
+  await audit("type_text", {
+    chars: text.length, typed, pasted, layout_restored: savedLayout,
+    clipboard_restored: !errors.some((e) => e.includes("clipboard")), mode: useMode,
+  }, errors.length === 0);
+  return {
+    ok: errors.length === 0,
+    error: errors.length ? errors.join("; ") : undefined,
+    typed, pasted, mode: useMode,
+  };
+}
+
+/** Press or release one mouse button without a click; exits always clean up. */
+export async function performMouseButton(button: "left" | "middle" | "right", down: boolean): Promise<{ ok: boolean; error?: string }> {
+  const control = await requireControl();
+  if (!control.ok) return { ok: false, error: control.error };
+  const code = MOUSE_BUTTON[button]! + 271;
+  const result = await virtualPointer([`button ${code} ${down ? 1 : 0}`]);
+  await audit("mouse_button", { button, down }, result.ok);
+  return { ok: result.ok, error: result.ok ? undefined : (result.error || "mouse button failed") };
+}
+
 export function registerInputTools(server: McpServer): void {
   server.registerTool(
     "set_mode",
@@ -655,9 +933,10 @@ export function registerInputTools(server: McpServer): void {
     {
       title: "Click mouse",
       description:
-        "Click a mouse button, optionally moving to a position first. Uses a real Wayland virtual pointer " +
-        "device, so both native Wayland and Xwayland windows receive the click. " +
-        "Example: mouse_click({button: 'left', x: 100, y: 200}).",
+        "WHAT: click a mouse button, optionally after moving to a position. WHEN: activating a control or choosing a visible item. " +
+        "RETURNS: button count, backend and any motion fallback. NEXT: read the screen or call the relevant GUI action tool. " +
+        "Uses a real Wayland virtual pointer so native Wayland and Xwayland windows both receive the click. " +
+        "Example: mouse_click({button:'left', x:100, y:200, hold_ms:120}).",
       inputSchema: z.strictObject({
         button: z.enum(["left", "middle", "right"]).default("left").describe("Mouse button to click"),
         x: z.number().int().min(0).optional().describe("Optional X coordinate to move to before clicking"),
@@ -666,89 +945,20 @@ export function registerInputTools(server: McpServer): void {
         backend: z.enum(["auto", "hyprland", "xtest"]).default("auto").describe("Input backend override (agent mode)"),
         choices: z.number().int().min(1).max(64).default(1).describe("Optional number of visible choices for Hick-Hyman decision time (human mode)"),
         context: z.string().max(200).optional().describe("Optional stable app|role|element key for E2 practice memory (human mode)"),
+        hold_ms: z.number().int().min(0).max(5000).default(0).describe("Optional button hold duration; 0 uses the modelled dwell"),
         mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ button, x, y, count, backend, choices, context, mode }) => {
-      const useMode = effectiveMode(mode);
-      if (useMode === "agent") {
-        if (x !== undefined && y !== undefined) {
-          const moved = await moveCursor(x, y, { smooth: true });
-          if (moved.error) return fail(moved.error);
-        }
-        const control = await requireControl();
-        if (!control.ok) return fail(control.error);
-        const useXtest = backend === "xtest";
-        const errors: string[] = [];
-        if (useXtest) {
-          for (let i = 0; i < count; i++) {
-            const r = await xtest("button", [MOUSE_BUTTON[button]!, "click"]);
-            if (!r.ok) errors.push(r.error || "XTEST click failed");
-            if (i < count - 1) await sleep(90);
-          }
-        } else {
-          const code = MOUSE_BUTTON[button]! + 271; // left=1 -> BTN_LEFT=272
-          const lines: string[] = ["reset"];
-          let elapsed = 0;
-          for (let i = 0; i < count; i++) {
-            if (i > 0) { lines.push("sleep 90"); elapsed += 90; }
-            lines.push(`time ${elapsed}`, `button ${code} 1`, "sleep 55");
-            elapsed += 55;
-            lines.push(`time ${elapsed}`, `button ${code} 0`);
-          }
-          const r = await virtualPointer(lines);
-          if (!r.ok) errors.push(r.error || "virtual pointer click failed");
-        }
-        await audit("mouse_click", { button, x, y, count, backend, useXtest, mode: useMode }, errors.length === 0);
-        if (errors.length) return fail(errors.join("; "));
-        return textResult(`${count} × ${button} click sent via ${useXtest ? "XTEST" : "Wayland virtual pointer"}.`);
-      }
-
-      const control = await requireControl();
-      if (!control.ok) return fail(control.error);
-      await humanMicroBreak();
-      const session = humanSession();
-      const practice = practiceFactorFor(context || "global", session.rng);
-      const from = await currentCursorPosition();
-      const extent = await screenExtent();
-      const targetResult = x !== undefined && y !== undefined ? await checkedTarget(x, y) : from;
-      if (typeof targetResult === "string") return fail(targetResult);
-      const target: [number, number] = targetResult;
-      const moved = x !== undefined && y !== undefined
-        ? await humanNavigate(target, extent, 14, [], session.factor * practice)
-        : await humanIdleDrift(from, extent);
-      if (!moved.ok) return fail(moved.error || "move before click failed");
-      const hovered = x !== undefined && y !== undefined ? await humanHover(target, extent) : null;
-      if (hovered && !hovered.ok) return fail(hovered.error || "hover before click failed");
-      const contextRng = session.rng.fork(0x434c4943);
-      const t = planClickTimings(contextRng, session.persona, choices);
-      const linkMs = contextRng.int(100, 250);
-      const code = MOUSE_BUTTON[button]! + 271;
-      const lines: string[] = ["reset"];
-      let elapsed = 0;
-      lines.push(`sleep ${linkMs}`);
-      elapsed += linkMs;
-      for (let i = 0; i < count; i++) {
-        if (i > 0) { lines.push(`sleep ${t.doubleGapMs}`); elapsed += t.doubleGapMs; }
-        lines.push(`sleep ${t.preMs}`);
-        elapsed += t.preMs;
-        lines.push(`time ${elapsed}`, `button ${code} 1`, `sleep ${t.holdMs}`);
-        elapsed += t.holdMs;
-        lines.push(`time ${elapsed}`, `button ${code} 0`, `sleep ${t.postMs}`);
-        elapsed += t.postMs;
-      }
-      const r = await virtualPointer(lines);
-      noteAgentMotion(target[0], target[1], moved.durationMs);
-      if (x === undefined || y === undefined) advanceSession(session);
-      await audit("mouse_click", {
-        button, x, y, count, mode: useMode, fallback: moved.fallback,
-        choices, context, decision_ms: t.preMs, hover_ms: hovered?.durationMs ?? 0, link_ms: linkMs,
-      }, r.ok);
-      if (!r.ok) return fail(r.error || "virtual pointer click failed");
+    async (args) => {
+      const result = await performMouseClick(args);
+      if (!result.ok) return fail(result.error || "click failed");
+      const mode = effectiveMode(args.mode);
       return textResult(
-        `${count} × ${button} click sent with human-like timing.` +
-        (moved.fallback ? ` (${moved.fallback})` : "")
+        `${args.count ?? 1} × ${args.button ?? "left"} click sent ` +
+        `${mode === "human" ? "with human-like timing" : `via ${result.useXtest ? "XTEST" : "Wayland virtual pointer"}`}.` +
+        (result.hold_ms ? ` Hold: ${result.hold_ms}ms.` : "") +
+        (result.fallback ? ` (${result.fallback})` : "")
       );
     }
   );
@@ -770,52 +980,12 @@ export function registerInputTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ direction, amount, x, y, mode }) => {
-      const useMode = effectiveMode(mode);
-      if (useMode === "agent") {
-        if (x !== undefined && y !== undefined) {
-          const moved = await moveCursor(x, y, { smooth: true });
-          if (moved.error) return fail(moved.error);
-        }
-        const control = await requireControl();
-        if (!control.ok) return fail(control.error);
-        const axis = direction === "up" || direction === "down" ? 0 : 1;
-        const signed = direction === "down" || direction === "right" ? amount : -amount;
-        const r = await virtualPointer(["reset", `time 0`, `axis ${axis} ${signed}`, `axis_stop ${axis}`]);
-        await audit("mouse_scroll", { direction, amount, x, y, mode: useMode }, r.ok);
-        if (!r.ok) return fail(r.error || "scroll failed");
-        return textResult(`Scrolled ${direction} ${amount} step(s).`);
-      }
-
-      const control = await requireControl();
-      if (!control.ok) return fail(control.error);
-      await humanMicroBreak();
-      if (x !== undefined && y !== undefined) {
-        const target = await checkedTarget(x, y);
-        if (typeof target === "string") return fail(target);
-        const moved = await humanNavigate(target, await screenExtent(), 18);
-        if (!moved.ok) return fail(moved.error || "move before scroll failed");
-      }
-      const axis = direction === "up" || direction === "down" ? 0 : 1;
-      const step = direction === "down" || direction === "right" ? 1 : -1;
-      const gaps = scrollNotches(amount);
-      const lines: string[] = ["reset"];
-      let elapsed = 0;
-      for (let i = 0; i < amount; i++) {
-        if (i > 0) {
-          const gap = gaps[i - 1] ?? 100;
-          lines.push(`sleep ${gap}`);
-          elapsed += gap;
-        }
-        lines.push(`time ${elapsed}`, `axis ${axis} ${step}`);
-      }
-      // F3: one axis_stop for the whole batch, never after each notch.
-      elapsed += 12;
-      lines.push(`time ${elapsed}`, `axis_stop ${axis}`);
-      const r = await virtualPointer(lines);
-      advanceSession(humanSession());
-      await audit("mouse_scroll", { direction, amount, x, y, mode: useMode }, r.ok);
-      if (!r.ok) return fail(r.error || "scroll failed");
-      return textResult(`Scrolled ${direction} ${amount} step(s) with human-like pauses.`);
+      const result = await performMouseScroll({ direction, amount, x, y, mode });
+      if (!result.ok) return fail(result.error || "scroll failed");
+      return textResult(
+        `Scrolled ${direction} ${amount} step(s)` +
+        (effectiveMode(mode) === "human" ? " with human-like pauses." : ".")
+      );
     }
   );
 
@@ -918,65 +1088,14 @@ export function registerInputTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ text, chunk_size, paste_modifiers, how, humanize_errors, mode }) => {
-      const control = await requireControl();
-      if (!control.ok) return fail(control.error);
-      const useMode = effectiveMode(mode);
-      if (useMode === "human") {
-        return await typeHuman(text, paste_modifiers, how ?? "auto", humanize_errors ?? HUMAN_TYPOS);
-      }
-      const savedLayout = await captureLayout();
-      const needsPaste = Array.from(text).some((ch) => !charSpec(ch).key);
-      const savedClipboard = needsPaste ? await saveClipboard() : null;
-      const errors: string[] = [];
-      let typed = 0;
-      let pasted = 0;
-      let buffer: Array<{ key: string; mods: string }> = [];
-      let unicodeBuffer = "";
-
-      try {
-        const flushBuffer = async () => {
-          if (buffer.length === 0) return;
-          const r = await virtualKeyboard(keyCommands(buffer, 0, TYPE_GAP_MS));
-          if (!r.ok) errors.push(r.error || "typing batch failed");
-          else typed += buffer.length;
-          buffer = [];
-          await sleep(25);
-        };
-        const flushUnicode = async () => {
-          if (!unicodeBuffer) return;
-          pasted += await pasteUnicodeText(unicodeBuffer, paste_modifiers, errors);
-          unicodeBuffer = "";
-        };
-
-        for (const ch of text) {
-          const spec = charSpec(ch);
-          if (spec.key) {
-            // Paste any pending unmapped characters before continuing, otherwise
-            // mixed text such as "www.youtube.com" ends up with dots at the end.
-            if (unicodeBuffer) await flushUnicode();
-            buffer.push(spec);
-            if (buffer.length >= chunk_size) await flushBuffer();
-          } else {
-            await flushBuffer();
-            unicodeBuffer += ch;
-            if (unicodeBuffer.length >= 40) await flushUnicode();
-          }
-        }
-        await flushBuffer();
-        await flushUnicode();
-      } finally {
-        if (savedClipboard && !(await restoreClipboard(savedClipboard))) {
-          errors.push("could not restore the previous clipboard");
-        }
-        // If a layout switch was needed for non-Latin text, put it back.
-        await restoreLayout(savedLayout);
-      }
-      await audit("type_text", {
-        chars: text.length, typed, pasted, layout_restored: savedLayout,
-        clipboard_restored: !errors.some((e) => e.includes("clipboard")), mode: useMode,
+      const result = await performTypeText({
+        text, chunk_size, paste_modifiers, how, humanize_errors, mode,
       });
-      if (errors.length) return fail(errors.join("; "));
-      return textResult(`Typed ${typed} character(s) directly and pasted ${pasted} non-Latin character(s).`);
+      if (!result.ok) return result.error ? fail(result.error) : fail("typing failed");
+      if (result.mode === "human") {
+        return textResult(`Typed ${text.length} character(s) with human-like timing.`);
+      }
+      return textResult(`Typed ${result.typed ?? 0} character(s) directly and pasted ${result.pasted ?? 0} non-Latin character(s).`);
     }
   );
 

@@ -287,6 +287,10 @@ export interface DragGestureOptions {
   mode?: InputMode;
   context?: string;
   wait_ms?: number;
+  /** Pause between button press and motion; defaults to the planned value. */
+  hold_pause_ms?: number;
+  /** Set false for non-destructive gestures such as text selection. */
+  checkConflict?: boolean;
 }
 
 /** Resolve both ends, hold modifiers, then run the shared registered drag engine. */
@@ -326,12 +330,12 @@ export async function runDragGesture(options: DragGestureOptions): Promise<{
       button: options.button || "left",
       duration_ms: options.duration_ms ?? Math.max(400, Math.min(1800, plan.distancePx * 2)),
       hover_ms: options.hover_ms ?? plan.hoverMs,
-      hold_pause_ms: plan.holdPauseMs,
+      hold_pause_ms: options.hold_pause_ms ?? plan.holdPauseMs,
       mode: options.mode ?? getMode(),
     });
     if (!dragged.ok) return { ok: false, error: dragged.error, from, to, plan, fallback: dragged.fallback };
     await sleep(options.wait_ms ?? 700);
-    const conflict = await checkScreenConflict();
+    const conflict = options.checkConflict === false ? null : await checkScreenConflict();
     return { ok: true, from, to, plan, fallback: dragged.fallback, conflict: conflict || undefined };
   } finally {
     await setVirtualModifiers(modifiers, false).catch(() => {});

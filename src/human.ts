@@ -5,6 +5,11 @@
  * Phase 5-v3: every planner is deterministic and driven by an explicit RNG.
  * The exported short helpers are compatibility wrappers with fixed seeds so
  * existing callers and tests keep working without live-device randomness.
+ *
+ * Attribution for the optional "curved" model (see NOTICE):
+ *   trycua/cua, cua-cursor-motion — Copyright (c) 2025 Cua AI, Inc., MIT.
+ *   ChrisdeWolf/bezier-mouse-js — Copyright (c) 2023 Chris deWolf, MIT.
+ * Reimplemented here in TypeScript: tapered jitter, no renderer, no driver.
  */
 
 import { HUMAN_MAX_TOTAL_MS, HUMAN_PATH_MODEL, HUMAN_PASTE_THRESHOLD, HUMAN_SEED } from "./config.js";
@@ -26,7 +31,7 @@ interface Vec {
   y: number;
 }
 
-export type PathModel = "sigma" | "minjerk";
+export type PathModel = "sigma" | "minjerk" | "curved";
 
 export interface MoveOptions {
   rng?: Rng;
@@ -38,6 +43,10 @@ export interface MoveOptions {
   pathModel?: PathModel;
   /** High-frequency micro tremor; on by default for the sigma model. */
   tremor?: boolean;
+  /** Curved model: peak sideways bend as a fraction of the chord. */
+  arcRatio?: number;
+  /** Curved model: jitter amplitude in px at the middle of the path. */
+  jitterPx?: number;
   /** Skip duration planning and use this exact budget instead. */
   durationMs?: number;
   /** v4: real-data corpus; when absent or too distant, v3 is used. */
@@ -270,6 +279,82 @@ function planMoveFromCorpus(
 }
 
 /**
+ * Curved model: a deterministic cubic Bezier with small perpendicular jitter.
+ * The jitter envelope is sin(pi*t)^2, so it is exactly zero at both endpoints
+ * and never moves the click target. Duration still comes from planDuration().
+ */
+function planCurvedMove(
+  from: Vec, to: Vec, opts: MoveOptions, rng: Rng, persona: Persona,
+  distance: number, durationMs: number
+): MovePlan {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const ux = dx / Math.max(1, distance);
+  const uy = dy / Math.max(1, distance);
+  const px = -uy;
+  const py = ux;
+  const arcRatio = clamp(
+    opts.arcRatio ?? Math.abs(persona.arcBias) + rng.range(0.06, 0.14), 0.02, 0.35
+  );
+  const bend = distance * arcRatio * (rng.bool() ? 1 : -1);
+  const c1 = {
+    x: from.x + dx * 0.28 + px * bend * 0.75,
+    y: from.y + dy * 0.28 + py * bend * 0.75,
+  };
+  const c2 = {
+    x: from.x + dx * 0.72 + px * bend,
+    y: from.y + dy * 0.72 + py * bend,
+  };
+  const steps = clamp(Math.ceil(distance / 8) + 3, 10, 80);
+  const times = timeline(steps, durationMs, rng, true);
+  const jitterPx = opts.jitterPx ?? clamp(persona.tremorRmsPx * 2.5, 1, 5);
+  let smoothNoise = 0;
+  const points: HumanPoint[] = times.map((ms, index) => {
+    const t = clamp(ms / Math.max(1, durationMs), 0, 1);
+    const envelope = Math.sin(Math.PI * t) ** 2;
+    smoothNoise = smoothNoise * 0.6 + rng.normal() * 0.4;
+    const offset = opts.tremor === false ? 0 : smoothNoise * jitterPx * envelope;
+    return {
+      x: Math.round(bezier(from.x, c1.x, c2.x, to.x, t) + px * offset),
+      y: Math.round(bezier(from.y, c1.y, c2.y, to.y, t) + py * offset),
+      dtMs: index === 0 ? 0 : ms - times[index - 1]!,
+    };
+  });
+  points[0] = { x: Math.round(from.x), y: Math.round(from.y), dtMs: 0 };
+  const last = points[points.length - 1]!;
+  last.x = Math.round(to.x);
+  last.y = Math.round(to.y);
+  const limited = enforceMoveLimits(points, opts.bounds);
+  const final = limited[limited.length - 1]!;
+  final.x = Math.round(to.x);
+  final.y = Math.round(to.y);
+  return {
+    points: limited,
+    durationMs,
+    steps: limited.length,
+    corrections: 0,
+    overshootPx: 0,
+    arcPx: Math.abs(bend),
+    pathModel: "curved",
+    source: "v3-fallback",
+  };
+}
+
+/**
+ * Public curved-motion entry point used by cursor.ts when the optional
+ * `pathModel:"curved"` is selected. It owns duration planning via planDuration().
+ */
+export function planCurvedMotion(from: Vec, to: Vec, opts: MoveOptions = {}): MovePlan {
+  const persona = opts.persona ?? PERSONAS.average;
+  const rng = (opts.rng ?? new Rng(HUMAN_SEED)).fork(0x43555256);
+  const distance = Math.hypot(to.x - from.x, to.y - from.y);
+  const durationMs = Math.max(1, Math.round(opts.durationMs ?? planDuration(distance, {
+    ...opts, rng, persona,
+  })));
+  return planCurvedMove(from, to, { ...opts, pathModel: "curved" }, rng, persona, distance, durationMs);
+}
+
+/**
  * Full human mouse plan: Fitts/lognormal duration, arced Bezier motion,
  * distance-dependent overshoot, overlapping corrective sub-moves, tremor and
  * irregular sampling. Pure: identical options always give identical points.
@@ -287,6 +372,9 @@ export function planMove(from: Vec, to: Vec, opts: MoveOptions = {}): MovePlan {
     points: [], durationMs, steps: 0, corrections: 0,
     overshootPx: 0, arcPx: 0, pathModel: model, source: "v3-fallback",
   };
+  if (model === "curved" && distance >= 5) {
+    return planCurvedMove(from, to, opts, rng, persona, distance, durationMs);
+  }
   if (distance >= 5 && opts.corpus && model !== "minjerk") {
     const fromCorpus = planMoveFromCorpus(from, to, opts, rng, persona, radius);
     if (fromCorpus) return fromCorpus;

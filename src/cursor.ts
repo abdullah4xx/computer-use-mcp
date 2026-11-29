@@ -16,7 +16,8 @@ import {
 } from "./config.js";
 import { keyboardHelper, pointerHelper, releaseAllKeys } from "./helper.js";
 import {
-  humanDurationMs, humanPath, planMove, planRelativeMotion, type HumanPoint,
+  humanDurationMs, humanPath, planCurvedMotion, planMove, planRelativeMotion,
+  type HumanPoint, type PathModel,
 } from "./human.js";
 import { loadMotionCorpus } from "./motion-data.js";
 import { advanceSession, humanSession } from "./persona.js";
@@ -288,6 +289,17 @@ export interface MotionResult {
   steps: number;
   driftPx: number;
   fallback?: string;
+  pathModel?: PathModel;
+}
+
+/** Options accepted by runHumanMotion. The path model is optional and defaults to config. */
+export interface HumanMotionOptions {
+  heldButtons?: number[];
+  pathModel?: PathModel;
+  /** Optional endpoints used when the caller asks for a freshly planned curved path. */
+  from?: { x: number; y: number };
+  to?: { x: number; y: number };
+  targetRadius?: number;
 }
 
 async function abortMotion(heldButtons: number[]): Promise<void> {
@@ -310,12 +322,21 @@ async function abortMotion(heldButtons: number[]): Promise<void> {
 export async function runHumanMotion(
   points: HumanPoint[],
   extent: [number, number],
-  opts: { heldButtons?: number[] } = {}
+  opts: HumanMotionOptions = {}
 ): Promise<MotionResult> {
-  if (points.length === 0) {
-    return { ok: true, aborted: false, durationMs: 0, steps: 0, driftPx: 0 };
+  const pathModel = opts.pathModel ?? HUMAN_PATH_MODEL;
+  let activePoints = points;
+  if (pathModel === "curved" && opts.from && opts.to) {
+    const plan = planCurvedMotion(opts.from, opts.to, {
+      pathModel,
+      targetRadius: opts.targetRadius,
+    });
+    activePoints = plan.points;
   }
-  if (POINTER_MODE === "relative") return runHumanMotionRelative(points, extent, opts);
+  if (activePoints.length === 0) {
+    return { ok: true, aborted: false, durationMs: 0, steps: 0, driftPx: 0, pathModel };
+  }
+  if (POINTER_MODE === "relative") return runHumanMotionRelative(activePoints, extent, opts);
   let elapsed = 0;
   let chunkStart = 0;
   let strikes = 0;
@@ -337,23 +358,23 @@ export async function runHumanMotion(
     return strikes < DRIFT_STRIKES;
   };
 
-  for (const [index, point] of points.entries()) {
+  for (const [index, point] of activePoints.entries()) {
     elapsed += point.dtMs;
     group.push(`time ${elapsed}`, `at ${elapsed}`, `move ${point.x} ${point.y} ${extent[0]} ${extent[1]}`);
-    if (elapsed - chunkStart >= HELPER_CHUNK_MS || index === points.length - 1) {
+    if (elapsed - chunkStart >= HELPER_CHUNK_MS || index === activePoints.length - 1) {
       if (!(await flush([point.x, point.y]))) {
         await abortMotion(opts.heldButtons ?? []);
         return {
           ok: false,
           error: `Pointer drift ${Math.round(driftPx)}px exceeded ${DRIFT_TOLERANCE_PX}px twice; motion aborted.`,
-          aborted: true, durationMs: elapsed, steps: index + 1, driftPx,
+          aborted: true, durationMs: elapsed, steps: index + 1, driftPx, pathModel,
         };
       }
       group = [];
       chunkStart = elapsed;
     }
   }
-  return { ok: true, aborted: false, durationMs: elapsed, steps: points.length, driftPx };
+  return { ok: true, aborted: false, durationMs: elapsed, steps: activePoints.length, driftPx, pathModel };
 }
 
 /**
@@ -365,8 +386,9 @@ export async function runHumanMotion(
 async function runHumanMotionRelative(
   points: HumanPoint[],
   extent: [number, number],
-  opts: { heldButtons?: number[] } = {}
+  opts: HumanMotionOptions = {}
 ): Promise<MotionResult> {
+  const pathModel = opts.pathModel ?? HUMAN_PATH_MODEL;
   let total = 0;
   const times = points.map((point) => (total += point.dtMs));
   const finalIndex = points.length - 1;
@@ -426,12 +448,12 @@ async function runHumanMotionRelative(
           if (!absolute.ok) {
             return {
               ok: false, error: absolute.error || "absolute fallback failed", aborted: true,
-              durationMs: times[end]!, steps: end + 1, driftPx: maxDrift, fallback,
+              durationMs: times[end]!, steps: end + 1, driftPx: maxDrift, fallback, pathModel,
             };
           }
           const remaining = points.slice(end + 1);
           if (remaining.length === 0) {
-            return { ok: true, aborted: false, durationMs: finalMs, steps: points.length, driftPx: maxDrift, fallback };
+            return { ok: true, aborted: false, durationMs: finalMs, steps: points.length, driftPx: maxDrift, fallback, pathModel };
           }
           const rest = await runHumanMotion(remaining, extent, opts);
           return {
@@ -439,6 +461,7 @@ async function runHumanMotionRelative(
             durationMs: finalMs - times[end]! + rest.durationMs,
             steps: end + 1 + rest.steps, driftPx: Math.max(maxDrift, rest.driftPx),
             fallback: rest.fallback ? `${fallback}; ${rest.fallback}` : fallback,
+            pathModel: rest.pathModel ?? pathModel,
           };
         }
         const commanded = Math.hypot(expected[0] - chunkStart[0], expected[1] - chunkStart[1]);
@@ -461,7 +484,7 @@ async function runHumanMotionRelative(
     index = end + 1;
   }
 
-  return { ok: true, aborted: false, durationMs: finalMs, steps: points.length, driftPx: maxDrift, fallback };
+  return { ok: true, aborted: false, durationMs: finalMs, steps: points.length, driftPx: maxDrift, fallback, pathModel };
 }
 
 /** Send a batch of commands to the persistent Wayland virtual keyboard helper. */
@@ -533,7 +556,10 @@ export async function currentCursorPosition(): Promise<[number, number]> {
 export async function moveCursor(
   x: number,
   y: number,
-  opts: { smooth?: boolean; durationMs?: number; steps?: number; mode?: InputMode } = {}
+  opts: {
+    smooth?: boolean; durationMs?: number; steps?: number; mode?: InputMode;
+    pathModel?: PathModel;
+  } = {}
 ): Promise<{ from: [number, number]; to: [number, number]; steps: number; error?: string; fallback?: string }> {
   const from = await currentCursorPosition();
   const control = await requireControl();
@@ -553,7 +579,7 @@ export async function moveCursor(
         { x: toPointer[0], y: toPointer[1] },
         {
           rng: session.rng, persona: session.persona, factor: session.factor,
-          targetRadius: 24, pathModel: HUMAN_PATH_MODEL,
+          targetRadius: 24, pathModel: opts.pathModel ?? HUMAN_PATH_MODEL,
           corpus: loadMotionCorpus(),
           bounds: { minX: 0, minY: 0, maxX: extent[0], maxY: extent[1] },
         }

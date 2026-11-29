@@ -23,7 +23,8 @@
     "build:typing": "tsx scripts/build-typing-model.ts",
     "record:typing:timing": "tsx scripts/record-typing-timing.ts",
     "ab:test": "tsx scripts/ab-test.ts",
-    "test:capture": "tsx scripts/capture-files-test.ts"
+    "test:capture": "tsx scripts/capture-files-test.ts",
+    "test:cursor": "tsx scripts/cursor-proof.ts"
   },
   "engines": {
     "node": ">=20.3"

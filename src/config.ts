@@ -2,8 +2,8 @@ import {
   appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync,
   renameSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, normalize, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const HOME = homedir();
@@ -22,7 +22,7 @@ export const PERSONA_DATA_FILE = join(CONFIG_DIR, "persona.json");
 export const OUT_DIR = resolve(fileURLToPath(new URL("../out", import.meta.url)));
 export const AB_TEST_FILE = join(OUT_DIR, "ab-test.html");
 export const GOLDEN_HUMANNESS_FILE = join(OUT_DIR, "golden-humanness.json");
-// Phase 10 capture directories stay inside the existing Pictures/Videos roots.
+// Phase 10 capture defaults; callers may save elsewhere.
 export const SCREENSHOT_DIR = resolve(process.env.COMPUTER_USE_SCREENSHOT_DIR || join(HOME, "Pictures", "computer-use"));
 export const VIDEO_DIR = resolve(process.env.COMPUTER_USE_VIDEO_DIR || join(HOME, "Videos", "computer-use"));
 export const RECORD_MAX_SECONDS = Math.max(1, Math.min(3600, Number(process.env.COMPUTER_USE_RECORD_MAX_SECONDS || 300)));
@@ -71,27 +71,8 @@ function expandHome(p: string): string {
   return p;
 }
 
-const envRoots = process.env.COMPUTER_USE_ALLOWED_ROOTS;
-export const ALLOWED_ROOTS: string[] = (
-  envRoots
-    ? envRoots.split(":").filter(Boolean)
-    : [
-        join(HOME, "Desktop"),
-        join(HOME, "Documents"),
-        join(HOME, "Downloads"),
-        join(HOME, "Pictures"),
-        join(HOME, "Videos"),
-        join(HOME, "Music"),
-        tmpdir(),
-        CONFIG_DIR,
-        EDITAGENT_DIR,
-      ]
-).map((p) => resolve(expandHome(p)));
-
-const envAllowlist = process.env.COMPUTER_USE_SHELL_ALLOWLIST;
-export const SHELL_ALLOWLIST: string[] | undefined = envAllowlist
-  ? envAllowlist.split(",").map((s) => s.trim()).filter(Boolean)
-  : undefined;
+// No server-side allowlists: file paths and shell commands are unrestricted.
+// The MCP client's computer_* permissions remain the only approval boundary.
 
 /** Deprecated: client permissions gate destructive actions, not these variables. */
 export const REQUIRE_CONFIRM = false;
@@ -119,7 +100,10 @@ export const HUMAN_SEED = Number.isFinite(Number(process.env.COMPUTER_USE_SEED))
   ? Number(process.env.COMPUTER_USE_SEED) >>> 0
   : 20261129;
 export const HUMAN_PERSONA_NAME = process.env.COMPUTER_USE_PERSONA || "average";
-export const HUMAN_PATH_MODEL = process.env.COMPUTER_USE_PATH_MODEL === "minjerk" ? "minjerk" : "sigma";
+export const HUMAN_PATH_MODEL: "sigma" | "minjerk" | "curved" =
+  process.env.COMPUTER_USE_PATH_MODEL === "minjerk" ? "minjerk"
+  : process.env.COMPUTER_USE_PATH_MODEL === "curved" ? "curved"
+  : "sigma";
 /** F1: relative pointer motion is opt-in until Hyprland is tested live. */
 export const POINTER_MODE = process.env.COMPUTER_USE_POINTER_MODE === "relative" ? "relative" : "absolute";
 export const DRIFT_CHECK = process.env.COMPUTER_USE_DRIFT_CHECK !== "0";
@@ -159,10 +143,10 @@ export const USER_IDLE_MAX_WAIT_MS = Math.max(USER_IDLE_MS, Number(process.env.C
 export const USER_ACTIVE_WINDOW_MS = Math.max(USER_IDLE_MS, Number(process.env.COMPUTER_USE_USER_ACTIVE_WINDOW_MS || 600));
 /** Abort agent input instead of interrupting the user. Set to 0 only for unattended runs. */
 export const RESPECT_USER_INPUT = process.env.COMPUTER_USE_RESPECT_USER_INPUT !== "0";
-/** Agent windows stay below this share of the monitor width; no full-screen maximize. */
-export const ALLOW_WINDOW_MAXIMIZE = process.env.COMPUTER_USE_ALLOW_MAXIMIZE === "1";
-export const WINDOW_MAX_WIDTH_RATIO = Math.min(1, Math.max(0.3, Number(process.env.COMPUTER_USE_WINDOW_MAX_WIDTH_RATIO || 0.85)));
-export const WINDOW_MAX_RESIZE_DELTA = Math.max(20, Math.min(400, Number(process.env.COMPUTER_USE_WINDOW_MAX_RESIZE_DELTA || 200)));
+/** Window sizing is unrestricted; the client decides what is destructive. */
+export const ALLOW_WINDOW_MAXIMIZE = true;
+export const WINDOW_MAX_WIDTH_RATIO = 1;
+export const WINDOW_MAX_RESIZE_DELTA = 100_000;
 /** Send a desktop notification before the first input of an agent burst. */
 export const PERMISSION_NOTIFY_ENABLED = process.env.COMPUTER_USE_PERMISSION_NOTIFY !== "0";
 /** Close the permission notice explicitly after this delay; also used as `expire_timeout`. */
@@ -171,22 +155,7 @@ export const PERMISSION_NOTIFY_MS = Math.max(1000, Number(process.env.COMPUTER_U
 export const AGENT_APP_IDLE_MS = Math.max(5000, Number(process.env.COMPUTER_USE_APP_IDLE_MS || 60000));
 export const AGENT_CLOSE_APPS = process.env.COMPUTER_USE_CLOSE_APPS !== "0";
 
-const SENSITIVE = [
-  ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".config/gh", ".netrc",
-  ".env", "id_rsa", "id_ed25519", "credentials", "private_key", ".password-store",
-];
-
-function sensitivePath(path: string): boolean {
-  return SENSITIVE.some((s) =>
-    path.split(/[\\/]/).includes(s) || path.includes(`/${s}`) || path.includes(`\\${s}`)
-  );
-}
-
-/**
- * Resolve a path that may not exist yet: realpath the nearest existing parent,
- * then append the missing components. This prevents symlink escapes through
- * paths such as allowedRoot/link-to-sensitive/new-file.
- */
+/** Resolve a path that may not exist yet, including through symlinked parents. */
 function resolveForRootCheck(path: string): string {
   let current = path;
   const missing: string[] = [];
@@ -210,23 +179,7 @@ export function isDisabled(): boolean {
 }
 
 export function pathAllowed(inputPath: string): { ok: true; path: string } | { ok: false; reason: string } {
-  const expanded = resolve(expandHome(inputPath));
-  const normalized = normalize(expanded);
-  if (sensitivePath(normalized)) {
-    return { ok: false, reason: `Path is inside a protected/sensitive location: ${normalized}` };
-  }
-  const candidate = resolveForRootCheck(normalized);
-  if (sensitivePath(candidate)) {
-    return { ok: false, reason: `Path is inside a protected/sensitive location: ${candidate}` };
-  }
-  const inside = ALLOWED_ROOTS.some((root) => candidate === root || candidate.startsWith(root + sep));
-  if (!inside) {
-    return {
-      ok: false,
-      reason: `Path is outside allowed roots. Allowed: ${ALLOWED_ROOTS.join(", ")}`,
-    };
-  }
-  return { ok: true, path: candidate };
+  return { ok: true, path: resolveForRootCheck(normalize(resolve(expandHome(inputPath)))) };
 }
 
 /**
@@ -235,15 +188,6 @@ export function pathAllowed(inputPath: string): { ok: true; path: string } | { o
  * The server never asks for or verifies a confirmation token.
  */
 export function checkConfirm(_token?: string): string | null {
-  return null;
-}
-
-export function checkShell(command: string): string | null {
-  if (!SHELL_ALLOWLIST) return null;
-  const exe = command.trim().split(/\s+/)[0]?.split("/").pop() || "";
-  if (!SHELL_ALLOWLIST.includes(exe)) {
-    return `Command '${exe}' is not in COMPUTER_USE_SHELL_ALLOWLIST. Allowed: ${SHELL_ALLOWLIST.join(", ")}`;
-  }
   return null;
 }
 

@@ -1,0 +1,45 @@
+NOTICE
+======
+
+This project includes reimplemented ideas derived from the following upstream
+projects. No source files were vendored wholesale; only the specific concepts
+listed below were ported into the TypeScript MCP server, with local guards,
+Wayland-native input backends and deterministic tests.
+
+bytedance/UI-TARS-desktop
+  License: Apache-2.0
+  Copyright (c) 2025 Bytedance, Inc. and its affiliates
+  Used: unified action vocabulary (mouse_move, click, double_click, right_click,
+  mouse_down, mouse_up, drag, scroll, type, press, hotkey, screenshot), alias
+  normalization and canonical action ordering.
+  Modified: mapped onto this server's existing input engines; actions return an
+  explicit success/effect/error contract and optional frame-hash verification.
+  Files: src/operator-actions.ts, src/tools/operator.ts
+
+simular-ai/Agent-S
+  License: Apache-2.0
+  Used: resize_coordinates() idea for normalized 0..1000 (or 0..1 ratio)
+  coordinates mapped to screen or window boxes.
+  Modified: pure TypeScript implementation with bounds checking and explicit
+  coordinate-source reporting. The upstream exec(), pyautogui and wmctrl paths
+  were deliberately NOT ported.
+  Files: src/operator-actions.ts
+
+trycua/cua (cua-cursor-motion)
+  License: MIT
+  Copyright (c) 2025 Cua AI, Inc.
+  Used: curved pointer trajectory idea with tapered sideways jitter.
+  Modified: reimplemented as a deterministic cubic-Bezier planner driven by the
+  existing RNG and planDuration(); no Rust driver code or Cua Spaces code used.
+  Files: src/human.ts, src/cursor.ts
+
+ChrisdeWolf/bezier-mouse-js
+  License: MIT
+  Copyright (c) 2023 Chris deWolf
+  Used: bezierCurveTo reference for the cubic-Bezier path fixture.
+  Modified: mathematical curve evaluation only; no browser renderer or DOM code.
+  Files: src/human.ts
+
+Explicitly NOT used: Cua Spaces / Cua Driver Bench (FSL-1.1-MIT), OmniParser
+(AGPL-3.0), and Holo4 27B (CC BY-NC). No code, weights or data were copied from
+those projects.

@@ -1,11 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import {
-  ALLOW_WINDOW_MAXIMIZE,
-  WINDOW_MAX_RESIZE_DELTA,
-  WINDOW_MAX_WIDTH_RATIO,
-  audit,
-} from "../config.js";
+import { audit } from "../config.js";
 import { requireControl } from "../cursor.js";
 import { hyprEval, luaString } from "../hypr.js";
 import {
@@ -43,27 +38,6 @@ async function windows(): Promise<HyprWindow[]> {
 async function workspaces(): Promise<HyprWorkspace[]> {
   const r = await runCommand("hyprctl", ["workspaces", "-j"]);
   return parseJson<HyprWorkspace[]>(r.stdout);
-}
-
-interface HyprMonitor { id?: number; name?: string; width?: number }
-
-async function monitors(): Promise<HyprMonitor[]> {
-  const r = await runCommand("hyprctl", ["monitors", "-j"]);
-  return parseJson<HyprMonitor[]>(r.stdout);
-}
-
-/** Width of the monitor that owns the window; falls back to the widest monitor. */
-async function monitorWidthForWindow(w: HyprWindow): Promise<number | null> {
-  try {
-    const list = await monitors();
-    const own = typeof w.monitor === "number"
-      ? list.find((m) => m.id === w.monitor)
-      : undefined;
-    if (own?.width) return own.width;
-    return list.reduce((max, m) => Math.max(max, m.width ?? 0), 0) || null;
-  } catch {
-    return null;
-  }
 }
 
 /** Hyprland requires an `address:` prefix on window addresses in selectors. */
@@ -243,8 +217,8 @@ export function registerWindowTools(server: McpServer): void {
     {
       title: "Set fullscreen",
       description:
-        "Toggle or set the fullscreen state of a window. Maximizing is disabled by default; " +
-        "only state:'off' is allowed unless COMPUTER_USE_ALLOW_MAXIMIZE=1.",
+        "Toggle or set the fullscreen state of a window. Maximizing is allowed; " +
+        "the client decides whether the action is destructive.",
       inputSchema: z.strictObject({
         selector: z.string().min(1).describe("Hyprland window selector"),
         state: z.enum(["toggle", "on", "off"]).default("toggle").describe("Desired fullscreen state"),
@@ -254,10 +228,6 @@ export function registerWindowTools(server: McpServer): void {
     async ({ selector, state }) => {
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
-      if (!ALLOW_WINDOW_MAXIMIZE && state !== "off") {
-        await audit("set_window_fullscreen", { selector, state, blocked: "maximize_disabled" }, false);
-        return fail("Maximizing windows is disabled. Use state:'off' to leave fullscreen, or set COMPUTER_USE_ALLOW_MAXIMIZE=1.");
-      }
       const resolved = await resolveWindowStrict(selector);
       if (!resolved.ok) return fail(resolved.error);
       const target = resolved.target;
@@ -360,8 +330,8 @@ export function registerWindowTools(server: McpServer): void {
     {
       title: "Resize focused window",
       description:
-        "Resize the selected window by a small pixel delta in a direction. Windows are never maximized; " +
-        `growth is capped at ${WINDOW_MAX_RESIZE_DELTA}px per call and below ${Math.round(WINDOW_MAX_WIDTH_RATIO * 100)}% of the monitor width.`,
+        "Resize the selected window by a pixel delta in a direction. No server-side maximum size; " +
+        "the client decides whether a large resize is destructive.",
       inputSchema: z.strictObject({
         selector: z.string().min(1).describe("Hyprland window selector"),
         direction: z.enum(["left", "right", "up", "down"]).describe("Direction to resize"),
@@ -375,33 +345,16 @@ export function registerWindowTools(server: McpServer): void {
       const resolved = await resolveWindowStrict(selector);
       if (!resolved.ok) return fail(resolved.error);
       const target = resolved.target;
-      if (!ALLOW_WINDOW_MAXIMIZE && target.fullscreen) {
-        await audit("resize_window", { selector, direction, delta, blocked: "fullscreen" }, false);
-        return fail("Window is fullscreen; leave fullscreen with set_window_fullscreen({state:'off'}) before resizing.");
-      }
       const error = await focusSelector(target.address);
       if (error) return fail(error);
       const x = direction === "right" ? delta : direction === "left" ? -delta : 0;
       const y = direction === "down" ? delta : direction === "up" ? -delta : 0;
-      const limitedX = Math.max(-WINDOW_MAX_RESIZE_DELTA, Math.min(WINDOW_MAX_RESIZE_DELTA, x));
-      const limitedY = Math.max(-WINDOW_MAX_RESIZE_DELTA, Math.min(WINDOW_MAX_RESIZE_DELTA, y));
-      if (!ALLOW_WINDOW_MAXIMIZE && limitedX > 0) {
-        const screenWidth = await monitorWidthForWindow(target);
-        const currentWidth = target.size?.[0] ?? 0;
-        if (screenWidth && currentWidth + limitedX > screenWidth * WINDOW_MAX_WIDTH_RATIO) {
-          await audit("resize_window", { selector, direction, delta, blocked: "would_maximize", screenWidth }, false);
-          return fail(
-            `Refusing to enlarge ${selector} toward full width of its monitor; keep windows below ` +
-            `${Math.round(WINDOW_MAX_WIDTH_RATIO * 100)}% (${Math.floor(screenWidth * WINDOW_MAX_WIDTH_RATIO)}px).`
-          );
-        }
-      }
       const r = await hyprEval(
-        `hl.dispatch(hl.dsp.window.resize({x = ${limitedX}, y = ${limitedY}, relative = true, window = ${luaString(normalizeSelector(target.address))}}))`
+        `hl.dispatch(hl.dsp.window.resize({x = ${x}, y = ${y}, relative = true, window = ${luaString(normalizeSelector(target.address))}}))`
       );
-      await audit("resize_window", { selector, direction, delta, limitedX, limitedY }, r.ok);
+      await audit("resize_window", { selector, direction, delta }, r.ok);
       if (!r.ok) return fail(r.error || "resize failed");
-      return textResult(`Resized ${selector}: ${direction} ${limitedX || limitedY}px (clamped).`);
+      return textResult(`Resized ${selector}: ${direction} ${x || y}px.`);
     }
   );
 

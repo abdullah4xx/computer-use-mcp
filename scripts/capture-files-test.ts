@@ -16,9 +16,19 @@ import {
   conflictSummary, filenameFromUri, isUriList, normaliseUriList, parseTesseractButtons,
   parseUriList, tesseractText, uriList,
 } from "../src/fileclip.js";
+import { HOME, pathAllowed } from "../src/config.js";
+import {
+  normalizeEdge, pathSegments, percent, resizePlan, sliderPoint, verificationRegion,
+} from "../src/gui-actions.js";
 import {
   locateTextCenter, matchAppProfile, planGestureDrag, DRAG_MIN_DISTANCE_PX,
 } from "../src/gestures.js";
+import { planMove } from "../src/human.js";
+import {
+  normalizeAction, OPERATOR_ACTIONS, operatorResult, orderActions,
+  resizeCoordinates, verifyFrames,
+} from "../src/operator-actions.js";
+import { PERSONAS, Rng } from "../src/persona.js";
 import {
   ffmpegFrameArgs, ffprobeArgs, montageArgs, parseFfprobeDuration,
   recorderArgs, trimArgs, wfRecorderArgs,
@@ -201,6 +211,82 @@ try {
   assert.deepEqual(trimArgs("a.mp4", 1, 3, "b.mp4", true).slice(0, 6),
     ["-y", "-ss", "1", "-to", "3", "-i"]);
   assert.ok(trimArgs("a.mp4", 1, 3, "b.mp4", false).includes("libx264"));
+
+  // 10.6 pure GUI action planners.
+  assert.equal(normalizeEdge("Top Right"), "ne");
+  assert.equal(normalizeEdge("bottom-left"), "sw");
+  assert.throws(() => normalizeEdge("xx"));
+  assert.deepEqual(sliderPoint({ x: 100, y: 200, width: 400, height: 40 }, 0.5, "horizontal"),
+    { x: 300, y: 220 });
+  assert.deepEqual(sliderPoint({ x: 100, y: 200, width: 400, height: 40 }, 1, "vertical"),
+    { x: 300, y: 200 });
+  const resizing = resizePlan({ x: 100, y: 100, width: 400, height: 300 }, "e", 700, 300, 1366);
+  assert.deepEqual(resizing.from, { x: 500, y: 250 });
+  assert.deepEqual(resizing.to, { x: 800, y: 250 });
+  assert.equal(resizing.region.width, 700);
+  assert.equal(percent(1.5), "100%");
+  assert.equal(percent(-2), "0%");
+  assert.deepEqual(pathSegments([{ x: 1, y: 1 }, { x: 1, y: 1 }, { x: 3, y: 4 }, { x: 6, y: 8 }]), [
+    [{ x: 1, y: 1 }, { x: 3, y: 4 }],
+    [{ x: 3, y: 4 }, { x: 6, y: 8 }],
+  ]);
+  assert.throws(() => pathSegments([{ x: 1, y: 1 }]));
+  assert.deepEqual(verificationRegion({ x: 400, y: 400 }, { x: 0, y: 0, width: 500, height: 500 }, 100), {
+    x: 350, y: 350, width: 100, height: 100,
+  });
+  assert.deepEqual(verificationRegion({ x: 490, y: 490 }, { x: 0, y: 0, width: 500, height: 500 }, 100), {
+    x: 400, y: 400, width: 100, height: 100,
+  });
+
+  // Unrestricted path policy: any absolute path resolves, and HOME is unused.
+  assert.equal(pathAllowed("/opt/anything").ok, true);
+  assert.equal(pathAllowed("/etc/passwd").ok, true);
+  assert.equal(pathAllowed(join(HOME, "..", "elsewhere")).ok, true);
+
+  // Operator vocabulary and Agent-S-style coordinate conversion (pure).
+  assert.equal(normalizeAction("left_click"), "click");
+  assert.equal(normalizeAction("Key Combination"), "hotkey");
+  assert.equal(normalizeAction("unknown"), null);
+  assert.equal(OPERATOR_ACTIONS.length, 12);
+  assert.deepEqual(orderActions(["type", "mouse_move"]).ok ? orderActions(["type", "mouse_move"]).actions : [],
+    ["mouse_move", "type"]);
+  assert.deepEqual(resizeCoordinates([500, 500], { width: 1000, height: 800 }), {
+    ok: true, point: { x: 500, y: 400 }, source: "normalized-1000",
+  });
+  assert.deepEqual(resizeCoordinates([0.5, 0.25], { width: 1000, height: 800 }), {
+    ok: true, point: { x: 500, y: 200 }, source: "normalized-ratio",
+  });
+  assert.deepEqual(resizeCoordinates({ x: 50, y: 60 }, { width: 300, height: 200 }, {
+    normalized: false, box: { x: 100, y: 200 },
+  }), { ok: true, point: { x: 150, y: 260 }, source: "pixels" });
+  assert.equal(resizeCoordinates("500", { width: 1000, height: 800 }).ok, false);
+  const sameFrame = Buffer.from("frame");
+  const changedFrame = Buffer.from("other frame");
+  assert.equal(verifyFrames(sameFrame, sameFrame).reason, "no_visible_change");
+  assert.equal(verifyFrames(sameFrame, changedFrame).visibleChange, true);
+  assert.deepEqual(operatorResult("click", "done"), { success: true, action: "click", effect: "done" });
+  assert.equal(operatorResult("click", "none", { error: "blocked" }).success, false);
+
+  // Optional curved trajectory: endpoints are exact and the plan is deterministic.
+  const curvedArgs = {
+    pathModel: "curved" as const,
+    durationMs: 500,
+    rng: new Rng(7),
+    persona: PERSONAS.average,
+  };
+  const curved = planMove({ x: 10, y: 20 }, { x: 600, y: 400 }, curvedArgs);
+  const curvedAgain = planMove({ x: 10, y: 20 }, { x: 600, y: 400 }, {
+    ...curvedArgs, rng: new Rng(7),
+  });
+  assert.equal(curved.pathModel, "curved");
+  assert.ok(curved.arcPx > 0);
+  assert.ok(curved.points.length >= 10);
+  assert.deepEqual(curved.points[0]!.x, 10);
+  assert.deepEqual(curved.points[0]!.y, 20);
+  assert.deepEqual(curved.points[curved.points.length - 1]!.x, 600);
+  assert.deepEqual(curved.points[curved.points.length - 1]!.y, 400);
+  assert.deepEqual(curved.points, curvedAgain.points);
+  assert.equal(curved.points.at(-1)!.dtMs, curvedAgain.points.at(-1)!.dtMs);
 
   console.log("CAPTURE FS TESTS PASSED");
 } finally {

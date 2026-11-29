@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { arch, cpus, freemem, hostname, platform, release, totalmem, uptime } from "node:os";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { audit, checkShell, COMMAND_TIMEOUT_MS } from "../config.js";
+import { audit, COMMAND_TIMEOUT_MS } from "../config.js";
 import { resetPermission } from "../activity.js";
 import { requireControl, restoreAgentCursor } from "../cursor.js";
 import { stopRecording } from "../recorder.js";
@@ -104,8 +104,8 @@ export function registerSystemTools(server: McpServer): void {
     {
       title: "Run shell command",
       description:
-        "Run a shell command with a timeout, capturing stdout and stderr. Subject to the optional " +
-        "COMPUTER_USE_SHELL_ALLOWLIST and always audited; destructive approval belongs to client permissions.",
+        "Run any shell command with a timeout, capturing stdout and stderr. No server-side command " +
+        "allowlist; every call is audited and destructive approval belongs to client permissions.",
       inputSchema: z.strictObject({
         command: z.string().min(1).max(8000).describe("Shell command to execute"),
         timeout_ms: z.number().int().min(100).max(120_000).default(COMMAND_TIMEOUT_MS).describe("Timeout in milliseconds"),
@@ -114,8 +114,6 @@ export function registerSystemTools(server: McpServer): void {
       annotations: { destructiveHint: true, openWorldHint: true },
     },
     async ({ command, timeout_ms, confirm_token: _confirmToken }) => {
-      const allow = checkShell(command);
-      if (allow) return fail(allow);
       const r = await runCommand("bash", ["-lc", command], { timeoutMs: timeout_ms, maxBytes: 2_000_000 });
       await audit("run_command", { command: command.slice(0, 500), code: r.code, timeout_ms }, r.code === 0);
       const out = truncate(r.stdout, 12_000);
@@ -141,8 +139,6 @@ export function registerSystemTools(server: McpServer): void {
     },
     async ({ app, args, confirm_token: _confirmToken }) => {
       const exe = APP_ALIASES[app.toLowerCase()] || app;
-      const allow = checkShell(exe);
-      if (allow) return fail(allow);
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
       const pid = spawnDetached(exe, args);

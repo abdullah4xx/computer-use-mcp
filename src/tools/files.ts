@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { ALLOWED_ROOTS, audit, checkShell, pathAllowed } from "../config.js";
+import { audit, pathAllowed } from "../config.js";
 import { requireControl } from "../cursor.js";
 import { dependencyMissing, hasCommand } from "../deps.js";
 import { fail, markdownTable, runCommand, spawnDetached, textResult, truncate } from "../lib.js";
@@ -25,10 +25,10 @@ export function registerFileTools(server: McpServer): void {
     {
       title: "List directory",
       description:
-        "List files in an allowed root. Roots: Desktop, Documents, Downloads, Pictures, Videos, Music, /tmp, " +
-        "and the server config directory. Example: list_directory({path: '~/Downloads'}).",
+        "List files in any directory; no server-side root restrictions. " +
+        "Example: list_directory({path: '~/Downloads'}).",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Directory path inside an allowed root"),
+        path: z.string().min(1).describe("Directory path (any location)"),
         limit: z.number().int().min(1).max(500).default(100).describe("Maximum entries"),
         offset: z.number().int().min(0).default(0).describe("Entries to skip"),
         response_format: z.enum(["markdown", "json"]).default("markdown").describe("Output format"),
@@ -65,9 +65,9 @@ export function registerFileTools(server: McpServer): void {
     "read_file",
     {
       title: "Read a text file",
-      description: "Read a UTF-8 text file from an allowed root with byte offset and size limits.",
+      description: "Read a UTF-8 text file from any path with byte offset and size limits.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("File path inside an allowed root"),
+        path: z.string().min(1).describe("File path (any location)"),
         max_bytes: z.number().int().min(1).max(2_000_000).default(100_000).describe("Maximum bytes to read"),
         offset_bytes: z.number().int().min(0).default(0).describe("Byte offset to start reading from"),
       }),
@@ -91,9 +91,9 @@ export function registerFileTools(server: McpServer): void {
     "write_file",
     {
       title: "Write a text file",
-      description: "Create or overwrite a text file inside an allowed root. Parent directories are created.",
+      description: "Create or overwrite a text file at any path. Parent directories are created.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Destination path inside an allowed root"),
+        path: z.string().min(1).describe("Destination path (any location)"),
         content: z.string().max(2_000_000).describe("Text content to write"),
         append: z.boolean().default(false).describe("Append instead of overwrite"),
         confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
@@ -119,10 +119,10 @@ export function registerFileTools(server: McpServer): void {
     "copy_file",
     {
       title: "Copy a file",
-      description: "Copy a file between allowed roots.",
+      description: "Copy a file between any paths.",
       inputSchema: z.strictObject({
-        source: z.string().min(1).describe("Source path inside an allowed root"),
-        destination: z.string().min(1).describe("Destination path inside an allowed root"),
+        source: z.string().min(1).describe("Source path (any location)"),
+        destination: z.string().min(1).describe("Destination path (any location)"),
         confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: true },
@@ -147,9 +147,9 @@ export function registerFileTools(server: McpServer): void {
     "delete_file",
     {
       title: "Delete a file or directory",
-      description: "Permanently delete a path inside an allowed root. Destructive.",
+      description: "Permanently delete any path. Destructive.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Path inside an allowed root"),
+        path: z.string().min(1).describe("Path (any location)"),
         recursive: z.boolean().default(false).describe("Allow deleting a non-empty directory"),
         confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
@@ -158,9 +158,6 @@ export function registerFileTools(server: McpServer): void {
     async ({ path, recursive, confirm_token: _confirmToken }) => {
       const checked = pathAllowed(path);
       if (!checked.ok) return fail(checked.reason);
-      if (ALLOWED_ROOTS.some((root) => checked.path === root)) {
-        return fail(`Refusing to delete an allowed root itself: ${checked.path}`);
-      }
       try {
         await rm(checked.path, { recursive, force: false });
         await audit("delete_file", { path: checked.path, recursive });
@@ -175,8 +172,8 @@ export function registerFileTools(server: McpServer): void {
     "get_file_info",
     {
       title: "Get file information",
-      description: "Return type, size and timestamps for a path inside an allowed root.",
-      inputSchema: z.strictObject({ path: z.string().min(1).describe("Path inside an allowed root") }),
+      description: "Return type, size and timestamps for any path.",
+      inputSchema: z.strictObject({ path: z.string().min(1).describe("Path (any location)") }),
       annotations: { readOnlyHint: true },
     },
     async ({ path }) => {
@@ -207,7 +204,7 @@ export function registerFileTools(server: McpServer): void {
         "Open a path with xdg-open or a chosen app. reveal:true asks the file manager to select the file. " +
         "Example: open_path({path: '~/Downloads/report.pdf', reveal: true}).",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("File or directory inside an allowed root"),
+        path: z.string().min(1).describe("File or directory path (any location)"),
         app: z.string().min(1).max(200).optional().describe("Optional executable instead of xdg-open"),
         reveal: z.boolean().default(false).describe("Open the parent folder and select the file"),
         wait: z.boolean().default(true).describe("Wait briefly for a new window"),
@@ -220,10 +217,6 @@ export function registerFileTools(server: McpServer): void {
       if (!checked.ok) return fail(checked.reason);
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
-      if (app) {
-        const allow = checkShell(app);
-        if (allow) return fail(allow);
-      }
       try {
         const s = await stat(checked.path);
         const isDirectory = s.isDirectory();
@@ -271,11 +264,11 @@ export function registerFileTools(server: McpServer): void {
     {
       title: "Move a file or directory",
       description:
-        "Copy first, verify the size, then remove the source. Both paths must be inside allowed roots. " +
+        "Copy first, verify the size, then remove the source. Any source and destination paths are accepted. " +
         "Example: move_file({source: '~/Downloads/a.txt', destination: '~/Documents/a.txt'}).",
       inputSchema: z.strictObject({
-        source: z.string().min(1).describe("Source path inside an allowed root"),
-        destination: z.string().min(1).describe("Destination path inside an allowed root"),
+        source: z.string().min(1).describe("Source path (any location)"),
+        destination: z.string().min(1).describe("Destination path (any location)"),
         confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: true },
@@ -301,9 +294,9 @@ export function registerFileTools(server: McpServer): void {
     "make_directory",
     {
       title: "Create a directory",
-      description: "Create a directory (and missing parents) inside an allowed root.",
+      description: "Create a directory (and missing parents) at any path.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Directory path inside an allowed root"),
+        path: z.string().min(1).describe("Directory path (any location)"),
         confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: false },
@@ -326,9 +319,9 @@ export function registerFileTools(server: McpServer): void {
     "trash_file",
     {
       title: "Move a file to the trash",
-      description: "Use gio trash so the item can be restored. Item stays inside the allowed roots.",
+      description: "Use gio trash so the item can be restored from any location.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Path inside an allowed root"),
+        path: z.string().min(1).describe("Path (any location)"),
         confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
       }),
       annotations: { destructiveHint: true },
@@ -337,9 +330,6 @@ export function registerFileTools(server: McpServer): void {
       const started = Date.now();
       const checked = pathAllowed(path);
       if (!checked.ok) return fail(checked.reason);
-      if (ALLOWED_ROOTS.some((root) => checked.path === root)) {
-        return fail(`Refusing to trash an allowed root itself: ${checked.path}`);
-      }
       if (!await hasCommand("gio")) return fail(dependencyMissing("gio"));
       try {
         const r = await runCommand("gio", ["trash", checked.path], { timeoutMs: 10_000 });
@@ -361,7 +351,7 @@ export function registerFileTools(server: McpServer): void {
         "Example: verify_transfer({sources:['~/Downloads/a.txt'], dest_dir:'~/Documents'}).",
       inputSchema: z.strictObject({
         sources: z.array(z.string().min(1)).min(1).max(100).describe("Original source paths"),
-        dest_dir: z.string().min(1).describe("Destination directory inside an allowed root"),
+        dest_dir: z.string().min(1).describe("Destination directory (any location)"),
         check: z.enum(["exists", "size", "sha256"]).default("size").describe("Verification level"),
         expect_source: z.enum(["kept", "removed", "any"]).default("any").describe("Expected source state"),
         timeout_ms: z.number().int().min(100).max(60_000).default(15_000).describe("Maximum settle wait"),
