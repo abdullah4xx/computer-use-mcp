@@ -21,7 +21,7 @@ import { timedKeyCommands } from "../src/tools/input.js";
 import { pressKeySpec } from "../src/tools/input.js";
 import {
   advanceSession, createSessionState, microBreakMs, nextSessionFactor, PERSONAS,
-  practiceFactor, Rng,
+  practiceFactor, practiceFactorFor, resetPracticeCounts, Rng,
 } from "../src/persona.js";
 import { humanDataStatus } from "../src/config.js";
 import type { MotionCorpus, MotionStroke } from "../src/motion-data.js";
@@ -29,11 +29,12 @@ import type { RawEvent } from "../src/raw-mouse.js";
 import { fittsRegression, segmentStrokes, strokeMetrics, tremorStats } from "./build-motion-corpus.js";
 import { parseCursorPos, parseLibinputLine } from "./record-mouse.js";
 import { accumulateTypedRows, buildTypingModel, createTypingAggregate, parseAaltoLine } from "./build-typing-model.js";
-import { buildPersonalTyping, parseFingerLine } from "./record-typing.js";
+import { buildPersonalTyping, parseFingerLine } from "./record-typing-timing.js";
 import { UNTRUSTED_SCREEN_NOTE } from "../src/lib.js";
 import {
-  buildAbDeck, featureDistances, GOLDEN_SNAPSHOT_SHA256, generateHeldOut,
-  goldenRegression, pearson, renderAbTestHtml, splitStrokes, typingBigramPearson,
+  buildAbDeck, distributionComparison, featureDistances, fittsComparison,
+  GOLDEN_SNAPSHOT_SHA256, generateHeldOut, goldenRegression, pearson,
+  renderAbTestHtml, splitStrokes, typingBigramPearson, typingDistributionReport,
 } from "../src/humanness.js";
 import {
   DRIFT_CHECK, DRIFT_STRIKES, DRIFT_TOLERANCE_PX, HUMAN_IDLE, HUMAN_PATH_MODEL, HUMAN_SEED,
@@ -393,7 +394,10 @@ const generated = generateHeldOut(split.test, split.train, testCorpus, 7);
 assert.equal(generated.length, split.test.length);
 assert.ok(generated.every((item) => item.path.length >= 2 && item.points.length >= 2));
 const distances = featureDistances(split.test, generated);
-assert.equal(distances.length, 10);
+assert.equal(distances.length, 16);
+assert.ok(distances.some((item) => item.feature === "spectralCentroid"));
+assert.ok(distances.every((item) =>
+  Number.isFinite(item.realBaseline) && Number.isFinite(item.generated)));
 assert.ok(distances.every((item) =>
   (Number.isFinite(item.ratio) || item.ratio === Infinity) && typeof item.pass === "boolean"));
 const deck = buildAbDeck(split.test, generated, 7);
@@ -409,5 +413,28 @@ assert.ok(golden.pass, "golden seed snapshot must not drift silently");
 const syntheticCorrelation = typingBigramPearson(syntheticTypingModel);
 assert.ok(syntheticCorrelation.pairs >= 8, "enough measured bigrams for Pearson");
 assert.ok(Number.isFinite(syntheticCorrelation.r));
+
+// v4 layer 4.1: Fitts and keyboard distribution gates use only compact data.
+const fitts = fittsComparison(split.test, generated);
+assert.ok(Number.isFinite(fitts.real.a) && Number.isFinite(fitts.generated.b));
+assert.equal(typeof fitts.pass, "boolean");
+const distribution = distributionComparison([1, 2, 3, 4, 5, 6], [1.1, 2.1, 3.1, 4.1, 5.1, 6.1]);
+assert.ok(distribution.realBaseline >= 0 && distribution.samples === 6);
+assert.equal(distribution.pass, true);
+const typingDistribution = typingDistributionReport(syntheticTypingModel);
+assert.ok(typingDistribution.iki.samples >= 4 && typingDistribution.hold.samples >= 4);
+assert.equal(typingDistribution.burstsAvailable, true);
+assert.ok(typingDistribution.bursts.samples >= 4);
+assert.equal(typeof typingDistribution.rollover.pass, "boolean");
+
+// E2 practice memory is keyed by element, not by the global action counter.
+resetPracticeCounts();
+const firstClickPractice = practiceFactorFor("app|button|ok", new Rng(3));
+resetPracticeCounts();
+assert.ok(firstClickPractice >= 1.15 && firstClickPractice <= 1.25);
+assert.ok(practiceFactorFor("app|button|ok", new Rng(3)) >= 1.15);
+assert.ok(practiceFactorFor("app|button|cancel", new Rng(3)) >= 1.15);
+for (let i = 0; i < 20; i++) practiceFactorFor("app|button|ok");
+assert.equal(practiceFactorFor("app|button|ok"), 0.85);
 
 console.log("HUMAN TESTS PASSED");

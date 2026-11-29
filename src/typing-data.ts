@@ -22,6 +22,8 @@ export interface TypingModel {
   referenceWpm: number;
   /** Histogram of typer speeds: index = wpm / 5, value = participants. */
   wpmHistogram: number[];
+  /** Log-space distribution of consecutive keystrokes per burst. */
+  bursts?: TimingStats;
 }
 
 export interface PersonalTypingStats {

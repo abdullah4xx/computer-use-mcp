@@ -175,6 +175,22 @@ export function microBreakMs(persona: Persona, gestures: number, rng: Rng): numb
   return Math.round(rng.range(800, 2500));
 }
 
+/**
+ * E2 with per-element memory. Callers pass a stable `app|role|name` key when
+ * they have it; otherwise "global" keeps the v3 session-wide curve.
+ */
+const practiceCounts = new Map<string, number>();
+
+export function practiceFactorFor(key: string, rng?: Rng): number {
+  const count = practiceCounts.get(key) ?? 0;
+  practiceCounts.set(key, count + 1);
+  return practiceFactor(count, rng);
+}
+
+export function resetPracticeCounts(): void {
+  practiceCounts.clear();
+}
+
 const session = createSessionState();
 
 /** Process-wide session; mutations are deliberate, reads are plain references. */

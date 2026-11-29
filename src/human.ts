@@ -699,6 +699,8 @@ export interface TypingStep {
   holdMs?: number;
   /** True for a deliberate typo or its Backspace; never part of the final text. */
   isCorrection?: boolean;
+  /** v4: this IKI used the bigram's rollover shortcut (4.1 metric only). */
+  rollover?: boolean;
 }
 
 export interface TypingPlan {
@@ -850,6 +852,7 @@ export function planTyping(text: string, opts: TypingOptions = {}): TypingPlan {
     const finger = fingerFor(ch);
     let holdMs: number | undefined;
     let delay: number;
+    let rolled = false;
 
     if (modelReady && model) {
       const key = v4BigramKey(previous, ch);
@@ -868,7 +871,10 @@ export function planTyping(text: string, opts: TypingOptions = {}): TypingPlan {
       }
       delay = clamp(Math.round(rng.lognormal(clampLogMs(mu), v4Sigma(stats))), 30, 2000);
       const roll = key ? model.rollover[key] : undefined;
-      if (roll !== undefined && rng.next() < roll) delay = Math.max(30, Math.round(delay * 0.75));
+      if (roll !== undefined && rng.next() < roll) {
+        delay = Math.max(30, Math.round(delay * 0.75));
+        rolled = true;
+      }
       if (ch === " ") delay += v4PauseBonus(model.wordPauses, rng);
       if (/[.,!?:;\n]/.test(ch) || (previous && /[.,!?:;]/.test(previous))) {
         delay += v4PauseBonus(model.punctPauses, rng);
@@ -902,6 +908,7 @@ export function planTyping(text: string, opts: TypingOptions = {}): TypingPlan {
     }
     const step: TypingStep = {
       ch, delayMs: Math.max(12, Math.round(delay)), chunk, finger, isPause: pause, holdMs,
+      rollover: rolled || undefined,
     };
 
     const allowTypos = opts.errors ?? false;

@@ -23,7 +23,7 @@ import {
 } from "../human.js";
 import { loadMotionCorpus } from "../motion-data.js";
 import {
-  advanceSession, humanSession, microBreakMs, practiceFactor,
+  advanceSession, humanSession, microBreakMs, practiceFactorFor,
 } from "../persona.js";
 import { loadPersonalTyping, loadTypingModel } from "../typing-data.js";
 import { focusSelector } from "./window.js";
@@ -266,7 +266,7 @@ async function typeHuman(
   const plan = planTyping(text, {
     rng: session.rng.fork(0x48554d41),
     persona: session.persona,
-    factor: session.factor * practiceFactor(session.actions, session.rng),
+    factor: session.factor * practiceFactorFor("typing", session.rng),
     how,
     errors: humanizeErrors,
     typingModel: loadTypingModel(),
@@ -513,11 +513,12 @@ export function registerInputTools(server: McpServer): void {
         count: z.number().int().min(1).max(5).default(1).describe("Number of clicks"),
         backend: z.enum(["auto", "hyprland", "xtest"]).default("auto").describe("Input backend override (agent mode)"),
         choices: z.number().int().min(1).max(64).default(1).describe("Optional number of visible choices for Hick-Hyman decision time (human mode)"),
+        context: z.string().max(200).optional().describe("Optional stable app|role|element key for E2 practice memory (human mode)"),
         mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ button, x, y, count, backend, choices, mode }) => {
+    async ({ button, x, y, count, backend, choices, context, mode }) => {
       const useMode = effectiveMode(mode);
       if (useMode === "agent") {
         if (x !== undefined && y !== undefined) {
@@ -556,7 +557,7 @@ export function registerInputTools(server: McpServer): void {
       if (!control.ok) return fail(control.error);
       await humanMicroBreak();
       const session = humanSession();
-      const practice = practiceFactor(session.actions, session.rng);
+      const practice = practiceFactorFor(context || "global", session.rng);
       const from = await currentCursorPosition();
       const extent = await screenExtent();
       const targetResult = x !== undefined && y !== undefined ? await checkedTarget(x, y) : from;
@@ -590,7 +591,7 @@ export function registerInputTools(server: McpServer): void {
       if (x === undefined || y === undefined) advanceSession(session);
       await audit("mouse_click", {
         button, x, y, count, mode: useMode, fallback: moved.fallback,
-        choices, decision_ms: t.preMs, hover_ms: hovered?.durationMs ?? 0, link_ms: linkMs,
+        choices, context, decision_ms: t.preMs, hover_ms: hovered?.durationMs ?? 0, link_ms: linkMs,
       }, r.ok);
       if (!r.ok) return fail(r.error || "virtual pointer click failed");
       return textResult(
@@ -760,11 +761,12 @@ export function registerInputTools(server: McpServer): void {
         hold_ms: z.number().int().min(0).max(5000).default(0).describe("Hold duration; 0 sends a normal press+release"),
         window: z.string().default("activewindow").describe("Hyprland window selector, defaults to active window"),
         choices: z.number().int().min(1).max(64).default(1).describe("Optional number of visible choices for Hick-Hyman decision time (human mode)"),
+        context: z.string().max(200).optional().describe("Optional stable app|role|element key for E2 practice memory (human mode)"),
         mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ keys, hold_ms, window, choices, mode }) => {
+    async ({ keys, hold_ms, window, choices, context, mode }) => {
       const control = await requireControl();
       if (!control.ok) return fail(control.error);
       if (window.trim().toLowerCase() !== "activewindow") {
@@ -780,7 +782,7 @@ export function registerInputTools(server: McpServer): void {
         const session = humanSession();
         await humanMicroBreak();
         const rng = session.rng.fork(0x4b4559);
-        const practice = practiceFactor(session.actions, rng);
+        const practice = practiceFactorFor(context || "global", rng);
         decisionMs = hickReactionMs(choices, rng, session.persona);
         const modGap = Math.round(modifierGapMs(rng) * practice);
         const hold = Math.max(1, Math.round((hold_ms > 0 ? hold_ms : 12) * (practice > 1 ? practice : 1)));
@@ -798,7 +800,7 @@ export function registerInputTools(server: McpServer): void {
         commands = keyCommands([{ key, mods }], hold_ms);
       }
       const result = await virtualKeyboard(commands);
-      await audit("press_key", { keys, hold_ms, window, mode: useMode, choices, decision_ms: decisionMs });
+      await audit("press_key", { keys, hold_ms, window, mode: useMode, choices, context, decision_ms: decisionMs });
       if (!result.ok) return fail(result.error || "key send failed");
       return textResult(`Sent ${[mods, key].filter(Boolean).join("+")} to the focused window.`);
     }

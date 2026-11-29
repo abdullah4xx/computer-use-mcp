@@ -19,6 +19,9 @@ export const MODE_FILE = join(CONFIG_DIR, "mode");
 export const MOUSE_RAW_FILE = join(CONFIG_DIR, "mouse-raw.jsonl");
 export const CORPUS_FILE = join(CONFIG_DIR, "corpus.json");
 export const PERSONA_DATA_FILE = join(CONFIG_DIR, "persona.json");
+export const OUT_DIR = resolve(fileURLToPath(new URL("../out", import.meta.url)));
+export const AB_TEST_FILE = join(OUT_DIR, "ab-test.html");
+export const GOLDEN_HUMANNESS_FILE = join(OUT_DIR, "golden-humanness.json");
 export const TYPING_MODEL_FILE = fileURLToPath(new URL("../data/typing-model.json", import.meta.url));
 /** Human-readable change log: one Markdown file per agent modification. */
 export const EDITAGENT_DIR = join(HOME, "editagent");

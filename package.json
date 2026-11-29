@@ -21,7 +21,8 @@
     "record:mouse": "tsx scripts/record-mouse.ts",
     "build:corpus": "tsx scripts/build-motion-corpus.ts",
     "build:typing": "tsx scripts/build-typing-model.ts",
-    "record:typing": "tsx scripts/record-typing.ts"
+    "record:typing:timing": "tsx scripts/record-typing-timing.ts",
+    "ab:test": "tsx scripts/ab-test.ts"
   },
   "engines": {
     "node": ">=20.3"

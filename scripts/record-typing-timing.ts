@@ -2,7 +2,7 @@
  * v4 layer 1.4: optional timing-only typing calibration.
  *
  * Run explicitly:
- *   pnpm run record:typing -- --minutes 2
+ *   pnpm run record:typing:timing -- --minutes 2
  *
  * libinput reports key names; this script immediately discards them and keeps
  * only a left/right finger class plus a timestamp and down/up state. No typed
@@ -137,7 +137,7 @@ function arg(name: string): string | undefined {
 async function main(): Promise<void> {
   const minutes = Math.max(1, Math.min(60, Number(arg("--minutes") || 2)));
   if (arg("--help")) {
-    console.log("Usage: pnpm run record:typing -- [--minutes 2] (needs libinput/input group)");
+    console.log("Usage: pnpm run record:typing:timing -- [--minutes 2] (needs libinput/input group)");
     return;
   }
   const check = await runCommand("libinput", ["debug-events"], { timeoutMs: 1000 }).catch(() => null);

@@ -32,6 +32,7 @@ export interface TypingAggregate {
   wordPauses: Acc;
   punctPauses: Acc;
   overall: Acc;
+  bursts: Acc;
   wpmHistogram: number[];
   files: number;
   sections: number;
@@ -40,6 +41,8 @@ export interface TypingAggregate {
 const PUNCT = new Set([".", ",", "!", "?", ":", ";"]);
 const MIN_IKI_MS = 30;
 const MAX_IKI_MS = 5000;
+/** A gap above this ends a burst for the 4.1 burst-length comparison. */
+const BURST_GAP_MS = 750;
 const MIN_HOLD_MS = 1;
 const MAX_HOLD_MS = 1000;
 
@@ -76,6 +79,7 @@ export function createTypingAggregate(): TypingAggregate {
     wordPauses: acc(),
     punctPauses: acc(),
     overall: acc(),
+    bursts: acc(),
     wpmHistogram: Array.from({ length: 51 }, () => 0),
     files: 0,
     sections: 0,
@@ -158,6 +162,14 @@ export function accumulateTypedRows(rows: AaltoRow[], agg: TypingAggregate): voi
     if (PUNCT.has(row.letter) || PUNCT.has(previous.letter)) addLog(agg.punctPauses, iki);
   }
 
+  let burst = 1;
+  for (let i = 1; i < keys.length; i++) {
+    const gap = keys[i]!.press - keys[i - 1]!.press;
+    if (gap >= MIN_IKI_MS && gap <= BURST_GAP_MS) burst += 1;
+    else { addLog(agg.bursts, burst); burst = 1; }
+  }
+  addLog(agg.bursts, burst);
+
   const span = keys[keys.length - 1]!.press - keys[0]!.press;
   if (span > 0 && keys.length >= 5) {
     const wpm = (keys.length / 5) / (span / 60_000);
@@ -205,6 +217,7 @@ export function buildTypingModel(agg: TypingAggregate, source = "Aalto 136M Keys
     overall: finish(agg.overall),
     referenceWpm: referenceWpm(agg.wpmHistogram),
     wpmHistogram: agg.wpmHistogram,
+    bursts: finish(agg.bursts),
   };
 }
 
