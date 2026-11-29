@@ -512,6 +512,66 @@ async function checkedTarget(x: number | undefined, y: number | undefined): Prom
   return error ?? [x, y];
 }
 
+export interface KeyPressRequest {
+  keys: string[];
+  hold_ms?: number;
+  window?: string;
+  choices?: number;
+  context?: string;
+  mode?: InputMode;
+}
+
+/**
+ * Shared key implementation used by press_key and every GUI/file-manager tool.
+ * It honours the same idle guard, focus rules and human timing as press_key.
+ */
+export async function performKeyPress(request: KeyPressRequest): Promise<{
+  ok: boolean;
+  error?: string;
+  decision_ms?: number;
+  combo?: string;
+}> {
+  const { keys, hold_ms = 0, window = "activewindow", choices = 1, context, mode } = request;
+  const control = await requireControl();
+  if (!control.ok) return { ok: false, error: control.error };
+  if (window.trim().toLowerCase() !== "activewindow") {
+    const focusError = await focusSelector(window);
+    if (focusError) return { ok: false, error: focusError };
+  }
+  const { key, mods } = pressKeySpec(keys);
+  const useMode = effectiveMode(mode);
+  let commands: string[];
+  let decisionMs = 0;
+  if (useMode === "human") {
+    const session = humanSession();
+    await humanMicroBreak();
+    const rng = session.rng.fork(0x4b4559);
+    const practice = practiceFactorFor(context || "global", rng);
+    decisionMs = hickReactionMs(choices, rng, session.persona);
+    const modGap = Math.round(modifierGapMs(rng) * practice);
+    const hold = Math.max(1, Math.round((hold_ms > 0 ? hold_ms : 12) * (practice > 1 ? practice : 1)));
+    const lines: string[] = ["reset"];
+    let elapsed = 0;
+    if (decisionMs > 0) {
+      lines.push(`sleep ${decisionMs}`);
+      elapsed += decisionMs;
+    }
+    const timed = timedKeyCommands([{ key, mods }], elapsed, modGap, hold);
+    lines.push(...timed.lines);
+    commands = lines;
+    advanceSession(session);
+  } else {
+    commands = keyCommands([{ key, mods }], hold_ms);
+  }
+  const result = await virtualKeyboard(commands);
+  return {
+    ok: result.ok,
+    error: result.error,
+    decision_ms: decisionMs,
+    combo: [mods, key].filter(Boolean).join("+"),
+  };
+}
+
 export function registerInputTools(server: McpServer): void {
   server.registerTool(
     "set_mode",
@@ -806,42 +866,13 @@ export function registerInputTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ keys, hold_ms, window, choices, context, mode }) => {
-      const control = await requireControl();
-      if (!control.ok) return fail(control.error);
-      if (window.trim().toLowerCase() !== "activewindow") {
-        const focusError = await focusSelector(window);
-        if (focusError) return fail(focusError);
-      }
-      const spec = pressKeySpec(keys);
-      const { key, mods } = spec;
-      const useMode = effectiveMode(mode);
-      let commands: string[];
-      let decisionMs = 0;
-      if (useMode === "human") {
-        const session = humanSession();
-        await humanMicroBreak();
-        const rng = session.rng.fork(0x4b4559);
-        const practice = practiceFactorFor(context || "global", rng);
-        decisionMs = hickReactionMs(choices, rng, session.persona);
-        const modGap = Math.round(modifierGapMs(rng) * practice);
-        const hold = Math.max(1, Math.round((hold_ms > 0 ? hold_ms : 12) * (practice > 1 ? practice : 1)));
-        const lines: string[] = ["reset"];
-        let elapsed = 0;
-        if (decisionMs > 0) {
-          lines.push(`sleep ${decisionMs}`);
-          elapsed += decisionMs;
-        }
-        const timed = timedKeyCommands([{ key, mods }], elapsed, modGap, hold);
-        lines.push(...timed.lines);
-        commands = lines;
-        advanceSession(session);
-      } else {
-        commands = keyCommands([{ key, mods }], hold_ms);
-      }
-      const result = await virtualKeyboard(commands);
-      await audit("press_key", { keys, hold_ms, window, mode: useMode, choices, context, decision_ms: decisionMs });
+      const result = await performKeyPress({ keys, hold_ms, window, choices, context, mode });
+      await audit("press_key", {
+        keys, hold_ms, window, mode: effectiveMode(mode), choices, context,
+        decision_ms: result.decision_ms,
+      }, result.ok);
       if (!result.ok) return fail(result.error || "key send failed");
-      return textResult(`Sent ${[mods, key].filter(Boolean).join("+")} to the focused window.`);
+      return textResult(`Sent ${result.combo || "key"} to the focused window.`);
     }
   );
 

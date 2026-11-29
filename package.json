@@ -10,8 +10,8 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc && gcc -O2 -o dist/wlinput src/native/wlinput.c protocol/wlr-virtual-pointer-unstable-v1-code.c -lwayland-client -lm && gcc -O2 -o dist/wlkey src/native/wlkey.c protocol/virtual-keyboard-unstable-v1-code.c -lwayland-client -lxkbcommon -lm && chmod +x dist/index.js dist/wlinput dist/wlkey",
-    "build:protocols": "wayland-scanner client-header protocol/wlr-virtual-pointer-unstable-v1.xml protocol/wlr-virtual-pointer-unstable-v1-client.h && wayland-scanner private-code protocol/wlr-virtual-pointer-unstable-v1.xml protocol/wlr-virtual-pointer-unstable-v1-code.c && wayland-scanner client-header protocol/virtual-keyboard-unstable-v1.xml protocol/virtual-keyboard-unstable-v1-client.h && wayland-scanner private-code protocol/virtual-keyboard-unstable-v1.xml protocol/virtual-keyboard-unstable-v1-code.c",
+    "build": "tsc && gcc -O2 -o dist/wlinput src/native/wlinput.c protocol/wlr-virtual-pointer-unstable-v1-code.c -lwayland-client -lm && gcc -O2 -o dist/wlkey src/native/wlkey.c protocol/virtual-keyboard-unstable-v1-code.c -lwayland-client -lxkbcommon -lm && gcc -O2 -o dist/wlclip src/native/wlclip.c protocol/ext-data-control-v1-code.c -lwayland-client && chmod +x dist/index.js dist/wlinput dist/wlkey dist/wlclip",
+    "build:protocols": "wayland-scanner client-header protocol/wlr-virtual-pointer-unstable-v1.xml protocol/wlr-virtual-pointer-unstable-v1-client.h && wayland-scanner private-code protocol/wlr-virtual-pointer-unstable-v1.xml protocol/wlr-virtual-pointer-unstable-v1-code.c && wayland-scanner client-header protocol/virtual-keyboard-unstable-v1.xml protocol/virtual-keyboard-unstable-v1-client.h && wayland-scanner private-code protocol/virtual-keyboard-unstable-v1.xml protocol/virtual-keyboard-unstable-v1-code.c && wayland-scanner client-header protocol/ext-data-control-v1.xml protocol/ext-data-control-v1-client.h && wayland-scanner private-code protocol/ext-data-control-v1.xml protocol/ext-data-control-v1-code.c",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
     "smoke": "tsx scripts/smoke.ts",

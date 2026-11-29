@@ -9,6 +9,7 @@ import { rememberSessionStartLayout } from "./session.js";
 import { fail } from "./lib.js";
 import { registerCaptureTools } from "./tools/capture.js";
 import { registerClipboardTools } from "./tools/clipboard.js";
+import { registerFileClipboardTools } from "./tools/fileclipboard.js";
 import { registerFileTools } from "./tools/files.js";
 import { registerInputTools } from "./tools/input.js";
 import { registerMediaTools } from "./tools/media.js";
@@ -46,6 +47,7 @@ function createServer(): McpServer {
   registerMediaTools(server);
   registerSystemTools(server);
   registerFileTools(server);
+  registerFileClipboardTools(server);
   registerRecordingTools(server);
   registerSafetyTools(server);
   return server;
