@@ -12,6 +12,10 @@ import {
   parseSlurpRegion,
 } from "../src/capture.js";
 import {
+  ffmpegFrameArgs, ffprobeArgs, montageArgs, parseFfprobeDuration,
+  recorderArgs, trimArgs, wfRecorderArgs,
+} from "../src/recording.js";
+import {
   detectConflictDialog, safeMove, sha256File, verifyTransferItem,
 } from "../src/transfer.js";
 
@@ -89,6 +93,40 @@ try {
     assert.match(drawn, new RegExp(fragment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   assert.match(captureFilename("shot", "jpg", new Date("2026-11-29T09:05:07Z").getTime()), /^shot-\d{8}-\d{6}\.jpg$/);
+
+  // 10.2 recorder command builders, ffprobe parsing and frame extraction.
+  const recordOpts = {
+    target: "region" as const,
+    region: { x: 4, y: 5, width: 640, height: 480 },
+    outputFile: "/tmp/a.mp4",
+    outputName: null,
+    fps: 30,
+    audio: "system" as const,
+    audioDevice: "sink.monitor",
+    quality: "normal" as const,
+  };
+  const wf = wfRecorderArgs(recordOpts);
+  assert.ok(wf.includes("-g") && wf.includes("4,5 640x480"));
+  assert.ok(wf.includes("-c") && wf.includes("libx264"));
+  assert.ok(wf.includes("-p") && wf.includes("preset=veryfast"));
+  assert.ok(wf.includes("-r") && wf.includes("30"));
+  assert.ok(wf.includes("-asink.monitor"));
+  assert.deepEqual(wfRecorderArgs({ ...recordOpts, target: "output", outputName: "LVDS-1", audio: "none" }).slice(0, 4),
+    ["-f", "/tmp/a.mp4", "-o", "LVDS-1"]);
+  const gpu = recorderArgs("gpu-screen-recorder", recordOpts);
+  assert.ok(gpu.includes("-w") && gpu.includes("region"));
+  assert.ok(gpu.includes("-region") && gpu.includes("640x480+4+5"));
+  assert.ok(gpu.includes("-pixfmt") && gpu.includes("yuv420"));
+  assert.equal(parseFfprobeDuration(JSON.stringify({ format: { duration: "3.5" }, streams: [{}] })), 3.5);
+  assert.equal(parseFfprobeDuration("not json"), null);
+  assert.ok(ffprobeArgs("a.mp4").includes("format=duration:stream=width,height,codec_name"));
+  assert.ok(ffmpegFrameArgs("a.mp4", "interval", "%03d.jpg", 2, [], 12).includes("fps=1/2"));
+  assert.ok(ffmpegFrameArgs("a.mp4", "keyframes", "%03d.jpg", 1, [], 5).includes("nokey"));
+  assert.ok(ffmpegFrameArgs("a.mp4", "times", "%03d.jpg", 1, [1, 4], 12).some((a) => a.includes("between(t,1,1.05)")));
+  assert.ok(montageArgs(["a.jpg", "b.jpg"], "grid.jpg").includes("grid.jpg"));
+  assert.deepEqual(trimArgs("a.mp4", 1, 3, "b.mp4", true).slice(0, 6),
+    ["-y", "-ss", "1", "-to", "3", "-i"]);
+  assert.ok(trimArgs("a.mp4", 1, 3, "b.mp4", false).includes("libx264"));
 
   console.log("CAPTURE FS TESTS PASSED");
 } finally {

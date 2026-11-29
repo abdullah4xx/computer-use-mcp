@@ -82,6 +82,20 @@ async function interactiveRegion(
   return { ok: true, region: parsed };
 }
 
+export async function activeOutputName(): Promise<string | null> {
+  let monitorId: number | undefined;
+  try {
+    const active = parseJson<{ monitor?: number }>(
+      (await runCommand("hyprctl", ["activewindow", "-j"])).stdout
+    );
+    monitorId = active.monitor;
+  } catch {
+    // Fall back to the first output.
+  }
+  const list = await monitors();
+  return (list.find((m) => m.id === monitorId) || list[0])?.name ?? null;
+}
+
 async function activeOutputRegion(): Promise<Region> {
   const list = await monitors();
   let monitorId: number | undefined;
@@ -103,7 +117,7 @@ async function activeOutputRegion(): Promise<Region> {
   };
 }
 
-async function screenshotTarget(args: {
+export async function screenshotTarget(args: {
   target: CaptureTarget;
   region?: Region;
   window?: string;

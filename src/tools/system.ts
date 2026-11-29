@@ -5,6 +5,7 @@ import * as z from "zod/v4";
 import { audit, checkShell, COMMAND_TIMEOUT_MS } from "../config.js";
 import { resetPermission } from "../activity.js";
 import { requireControl, restoreAgentCursor } from "../cursor.js";
+import { stopRecording } from "../recorder.js";
 import { finishAgentSession, sessionStartLayout, trackApp } from "../session.js";
 import { fail, markdownTable, runCommand, spawnDetached, textResult, truncate } from "../lib.js";
 
@@ -14,6 +15,19 @@ const APP_ALIASES: Record<string, string> = {
   files: "xdg-open", "file manager": "xdg-open",
   editor: "kitty", code: "code",
 };
+
+/** Internal notification helper shared by recording tools. */
+export async function notifyDesktop(title: string, message: string): Promise<boolean> {
+  const hints = "{'urgency': <byte 1>}";
+  const r = await runCommand("gdbus", [
+    "call", "--session",
+    "--dest", "org.freedesktop.Notifications",
+    "--object-path", "/org/freedesktop/Notifications",
+    "--method", "org.freedesktop.Notifications.Notify",
+    "computer-use-mcp", "0", "", title, message, "[]", hints, "4000",
+  ], { timeoutMs: 8000 });
+  return r.code === 0;
+}
 
 export function registerSystemTools(server: McpServer): void {
   server.registerTool(
@@ -241,10 +255,17 @@ export function registerSystemTools(server: McpServer): void {
     },
     async () => {
       const result = await finishAgentSession(sessionStartLayout);
+      const recording = await stopRecording("finish_agent_session");
       await restoreAgentCursor();
       resetPermission();
-      await audit("finish_agent_session", result);
-      return textResult(JSON.stringify(result, null, 2));
+      const output = {
+        ...result,
+        recording: recording.ok
+          ? { stopped: true, path: recording.path, duration_s: recording.duration_s }
+          : { stopped: false, reason: recording.error || "no active recording" },
+      };
+      await audit("finish_agent_session", output);
+      return textResult(JSON.stringify(output, null, 2));
     }
   );
 }

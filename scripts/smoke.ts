@@ -1,7 +1,10 @@
+import { unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { charSpec } from "../src/tools/input.js";
-import { UNTRUSTED_SCREEN_NOTE } from "../src/lib.js";
+import { runCommand, sleep, UNTRUSTED_SCREEN_NOTE } from "../src/lib.js";
 
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -87,6 +90,39 @@ try {
 } catch (e) {
   failed++;
   console.log(`FAIL get_guide: ${e instanceof Error ? e.message : String(e)}`);
+}
+
+// Phase 10 read-only dependency probe. Capture tools must degrade, never crash.
+for (const name of ["grim", "slurp", "wf-recorder", "ffmpeg", "ffprobe", "magick", "gdbus"]) {
+  const probe = await runCommand("bash", ["-lc", `command -v -- ${name}`], { timeoutMs: 4000 });
+  console.log(`${probe.code === 0 ? "OK  " : "MISS"} dependency ${name}`);
+}
+
+// A short capture-only recording; no mouse or keyboard input is sent.
+const recPath = join(tmpdir(), "computer-use-smoke-rec.mp4");
+try {
+  const start: any = await client.callTool({
+    name: "start_recording",
+    arguments: { target: "full", fps: 5, max_seconds: 3, save_to: recPath },
+  });
+  if (start?.isError) {
+    failed++;
+    console.log(`FAIL start_recording: ${start?.content?.[0]?.text || "unknown error"}`);
+  } else {
+    await sleep(700);
+    const stop: any = await client.callTool({ name: "stop_recording", arguments: {} });
+    const stopText = String(stop?.content?.[0]?.text || "");
+    console.log(`${stop?.isError ? "FAIL" : "OK  "} stop_recording: ${stopText.slice(0, 180).replace(/\n/g, " ")}`);
+    if (stop?.isError) failed++;
+    const info: any = await client.callTool({ name: "get_video_info", arguments: { path: recPath } });
+    console.log(`${info?.isError ? "FAIL" : "OK  "} get_video_info: ${String(info?.content?.[0]?.text || "").slice(0, 120).replace(/\n/g, " ")}`);
+    if (info?.isError) failed++;
+  }
+} catch (e) {
+  failed++;
+  console.log(`FAIL recording smoke: ${e instanceof Error ? e.message : String(e)}`);
+} finally {
+  await unlink(recPath).catch(() => {});
 }
 
 await client.close();

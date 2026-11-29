@@ -12,6 +12,8 @@ import { registerClipboardTools } from "./tools/clipboard.js";
 import { registerFileTools } from "./tools/files.js";
 import { registerInputTools } from "./tools/input.js";
 import { registerMediaTools } from "./tools/media.js";
+import { installRecorderShutdownHooks } from "./recorder.js";
+import { registerRecordingTools } from "./tools/recording.js";
 import { registerSafetyTools } from "./tools/safety.js";
 import { registerScreenTools } from "./tools/screen.js";
 import { registerSystemTools } from "./tools/system.js";
@@ -44,11 +46,13 @@ function createServer(): McpServer {
   registerMediaTools(server);
   registerSystemTools(server);
   registerFileTools(server);
+  registerRecordingTools(server);
   registerSafetyTools(server);
   return server;
 }
 
 void rememberSessionStartLayout();
+installRecorderShutdownHooks();
 serveStdio(createServer);
 console.error("computer-use-mcp-server ready on stdio");
 

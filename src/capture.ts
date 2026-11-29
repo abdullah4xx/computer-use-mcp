@@ -159,7 +159,7 @@ export function getLastScreenshot(): Buffer | null {
 }
 
 /** Timestamped default filename; collisions within one second get a suffix. */
-export function captureFilename(prefix: "shot" | "rec", extension: string, now = Date.now()): string {
+export function captureFilename(prefix: "shot" | "rec" | "rec-trim", extension: string, now = Date.now()): string {
   const date = new Date(now);
   const stamp = [
     date.getFullYear(),
