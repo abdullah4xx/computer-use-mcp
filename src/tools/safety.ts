@@ -5,10 +5,10 @@ import * as z from "zod/v4";
 import {
   ALLOW_WINDOW_MAXIMIZE, ALLOWED_ROOTS, AUDIT_ENABLED, AUDIT_FILE, EDITAGENT_DIR,
   CONFIG_DIR, DISABLE_FILE, DRIFT_CHECK, DRIFT_STRIKES, DRIFT_TOLERANCE_PX,
-  HELPER_CHUNK_MS, HUMAN_MAX_TOTAL_MS, HUMAN_PASTE_THRESHOLD, HUMAN_PATH_MODEL,
-  HUMAN_PERSONA_NAME, HUMAN_SEED, HUMAN_TYPOS, REQUIRE_CONFIRM, SCREEN_EXTENT_CACHE_MS,
+  HELPER_CHUNK_MS, HUMAN_IDLE, HUMAN_MAX_TOTAL_MS, HUMAN_PASTE_THRESHOLD, HUMAN_PATH_MODEL,
+  HUMAN_PERSONA_NAME, HUMAN_SEED, HUMAN_TYPOS, POINTER_MODE, REQUIRE_CONFIRM, SCREEN_EXTENT_CACHE_MS,
   SHELL_ALLOWLIST, USER_IDLE_MS, AGENT_APP_IDLE_MS, PERMISSION_NOTIFY_ENABLED,
-  WINDOW_MAX_WIDTH_RATIO, audit, getMode, isDisabled,
+  WINDOW_MAX_WIDTH_RATIO, audit, getMode, humanDataStatus, isDisabled,
 } from "../config.js";
 import { FULL_GUIDE } from "../guide.js";
 import { fail, runCommand, textResult, truncate } from "../lib.js";
@@ -52,6 +52,8 @@ export function registerSafetyTools(server: McpServer): void {
         seed: HUMAN_SEED,
         persona: HUMAN_PERSONA_NAME,
         path_model: HUMAN_PATH_MODEL,
+        pointer_mode: POINTER_MODE,
+        human_data: humanDataStatus(),
         flags: {
           drift_check: DRIFT_CHECK,
           drift_tolerance_px: DRIFT_TOLERANCE_PX,
@@ -59,6 +61,7 @@ export function registerSafetyTools(server: McpServer): void {
           helper_chunk_ms: HELPER_CHUNK_MS,
           paste_threshold: HUMAN_PASTE_THRESHOLD,
           human_typos: HUMAN_TYPOS,
+          human_idle: HUMAN_IDLE,
           human_max_total_ms: HUMAN_MAX_TOTAL_MS,
           screen_extent_cache_ms: SCREEN_EXTENT_CACHE_MS,
           allow_maximize: ALLOW_WINDOW_MAXIMIZE,

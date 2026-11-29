@@ -4,6 +4,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const HOME = homedir();
 
@@ -13,6 +14,12 @@ export const CONFIG_DIR = resolve(
 export const DISABLE_FILE = join(CONFIG_DIR, "disabled");
 export const AUDIT_FILE = join(CONFIG_DIR, "audit.jsonl");
 export const MODE_FILE = join(CONFIG_DIR, "mode");
+// v4 data files. Raw recordings stay local under CONFIG_DIR and are never
+// exposed through MCP tools or the audit log.
+export const MOUSE_RAW_FILE = join(CONFIG_DIR, "mouse-raw.jsonl");
+export const CORPUS_FILE = join(CONFIG_DIR, "corpus.json");
+export const PERSONA_DATA_FILE = join(CONFIG_DIR, "persona.json");
+export const TYPING_MODEL_FILE = fileURLToPath(new URL("../data/typing-model.json", import.meta.url));
 /** Human-readable change log: one Markdown file per agent modification. */
 export const EDITAGENT_DIR = join(HOME, "editagent");
 /** Same cursor shape as the user's theme, but red. */
@@ -106,14 +113,33 @@ export const HUMAN_SEED = Number.isFinite(Number(process.env.COMPUTER_USE_SEED))
   : 20261129;
 export const HUMAN_PERSONA_NAME = process.env.COMPUTER_USE_PERSONA || "average";
 export const HUMAN_PATH_MODEL = process.env.COMPUTER_USE_PATH_MODEL === "minjerk" ? "minjerk" : "sigma";
+/** F1: relative pointer motion is opt-in until Hyprland is tested live. */
+export const POINTER_MODE = process.env.COMPUTER_USE_POINTER_MODE === "relative" ? "relative" : "absolute";
 export const DRIFT_CHECK = process.env.COMPUTER_USE_DRIFT_CHECK !== "0";
 export const DRIFT_TOLERANCE_PX = Math.max(5, Number(process.env.COMPUTER_USE_DRIFT_TOLERANCE_PX || 40));
 export const DRIFT_STRIKES = Math.max(1, Math.min(5, Number(process.env.COMPUTER_USE_DRIFT_STRIKES || 2)));
 export const HELPER_CHUNK_MS = Math.max(40, Math.min(250, Number(process.env.COMPUTER_USE_HELPER_CHUNK_MS || 120)));
 export const HUMAN_PASTE_THRESHOLD = Math.max(1, Number(process.env.COMPUTER_USE_HUMAN_PASTE_THRESHOLD || 400));
 export const HUMAN_TYPOS = process.env.COMPUTER_USE_HUMAN_TYPOS === "1";
+/** E4: small idle pointer drift; set COMPUTER_USE_HUMAN_IDLE=0 to lock it down. */
+export const HUMAN_IDLE = process.env.COMPUTER_USE_HUMAN_IDLE !== "0";
 export const HUMAN_MAX_TOTAL_MS = Math.max(1000, Number(process.env.COMPUTER_USE_HUMAN_MAX_TOTAL_MS || 90000));
 export const SCREEN_EXTENT_CACHE_MS = Math.max(1000, Number(process.env.COMPUTER_USE_SCREEN_EXTENT_CACHE_MS || 30000));
+
+/** v4 selects real-data models only when their generated files exist. */
+export function humanDataStatus() {
+  const corpus = existsSync(CORPUS_FILE);
+  const typing = existsSync(TYPING_MODEL_FILE);
+  return {
+    motion_model: corpus ? "v4-corpus" : "v3-fallback",
+    typing_model: typing ? "v4-aalto" : "v3-fallback",
+    corpus_available: corpus,
+    corpus_path: CORPUS_FILE,
+    typing_model_available: typing,
+    typing_model_path: TYPING_MODEL_FILE,
+    raw_recording_path: MOUSE_RAW_FILE,
+  };
+}
 /** Default OCR language; Arabic works when `tesseract-data-ara` is installed. */
 export const OCR_LANGUAGE = process.env.COMPUTER_USE_OCR_LANGUAGE || "eng";
 /** Tesseract starts far faster with one thread than with its default thread pool. */

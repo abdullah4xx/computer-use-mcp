@@ -12,10 +12,13 @@ import {
 } from "./activity.js";
 import { refreshHyprlandSignature } from "./environment.js";
 import {
-  DRIFT_CHECK, DRIFT_STRIKES, DRIFT_TOLERANCE_PX, HELPER_CHUNK_MS,
+  DRIFT_CHECK, DRIFT_STRIKES, DRIFT_TOLERANCE_PX, HELPER_CHUNK_MS, POINTER_MODE,
 } from "./config.js";
 import { keyboardHelper, pointerHelper, releaseAllKeys } from "./helper.js";
-import { humanDurationMs, humanPath, planMove, type HumanPoint } from "./human.js";
+import {
+  humanDurationMs, humanPath, planMove, planRelativeMotion, type HumanPoint,
+} from "./human.js";
+import { loadMotionCorpus } from "./motion-data.js";
 import { advanceSession, humanSession } from "./persona.js";
 import { readCursorPosition } from "./hypr.js";
 import { parseJson, runCommand, sleep } from "./lib.js";
@@ -270,7 +273,9 @@ export function humanMotionCommands(points: HumanPoint[], extent: [number, numbe
   let elapsed = 0;
   for (const point of points) {
     elapsed += point.dtMs;
-    commands.push(`at ${elapsed}`, `move ${point.x} ${point.y} ${extent[0]} ${extent[1]}`);
+    // F2: send the planned timestamp with each point; wlinput waits on `at`
+    // then stamps the event from `time` instead of the send time.
+    commands.push(`time ${elapsed}`, `at ${elapsed}`, `move ${point.x} ${point.y} ${extent[0]} ${extent[1]}`);
   }
   return commands;
 }
@@ -282,6 +287,7 @@ export interface MotionResult {
   durationMs: number;
   steps: number;
   driftPx: number;
+  fallback?: string;
 }
 
 async function abortMotion(heldButtons: number[]): Promise<void> {
@@ -309,6 +315,7 @@ export async function runHumanMotion(
   if (points.length === 0) {
     return { ok: true, aborted: false, durationMs: 0, steps: 0, driftPx: 0 };
   }
+  if (POINTER_MODE === "relative") return runHumanMotionRelative(points, extent, opts);
   let elapsed = 0;
   let chunkStart = 0;
   let strikes = 0;
@@ -332,7 +339,7 @@ export async function runHumanMotion(
 
   for (const [index, point] of points.entries()) {
     elapsed += point.dtMs;
-    group.push(`at ${elapsed}`, `move ${point.x} ${point.y} ${extent[0]} ${extent[1]}`);
+    group.push(`time ${elapsed}`, `at ${elapsed}`, `move ${point.x} ${point.y} ${extent[0]} ${extent[1]}`);
     if (elapsed - chunkStart >= HELPER_CHUNK_MS || index === points.length - 1) {
       if (!(await flush([point.x, point.y]))) {
         await abortMotion(opts.heldButtons ?? []);
@@ -347,6 +354,114 @@ export async function runHumanMotion(
     }
   }
   return { ok: true, aborted: false, durationMs: elapsed, steps: points.length, driftPx };
+}
+
+/**
+ * F1: experimental relative-pointer path. Each 120ms chunk is planned at the
+ * persona's poll rate, measured against the real pointer position, and used to
+ * correct the scale for the next chunk. Two consecutive large errors switch the
+ * rest of the gesture to the proven absolute path instead of clicking astray.
+ */
+async function runHumanMotionRelative(
+  points: HumanPoint[],
+  extent: [number, number],
+  opts: { heldButtons?: number[] } = {}
+): Promise<MotionResult> {
+  let total = 0;
+  const times = points.map((point) => (total += point.dtMs));
+  const finalIndex = points.length - 1;
+  const finalMs = times[finalIndex] ?? 0;
+  let current = await pointerCoords(...await currentCursorPosition());
+  const persona = humanSession().persona;
+  let scale = 1;
+  let strikes = 0;
+  let maxDrift = 0;
+  let fallback: string | undefined;
+  let index = 0;
+
+  const sendRelative = (steps: ReturnType<typeof planRelativeMotion>): Promise<{ ok: boolean; error?: string }> => {
+    const lines = ["reset"];
+    let at = 0;
+    for (const step of steps) {
+      at += step.dtMs;
+      lines.push(`time ${at}`, `at ${at}`, `motion ${step.dx.toFixed(4)} ${step.dy.toFixed(4)}`);
+    }
+    return virtualPointer(lines);
+  };
+
+  while (index <= finalIndex) {
+    let end = index;
+    while (end < finalIndex && (
+      times[end]! - times[index]! < HELPER_CHUNK_MS || times[end]! === times[index]!
+    )) end += 1;
+
+    const chunkStart = current;
+    const segment: HumanPoint[] = [
+      { x: chunkStart[0], y: chunkStart[1], dtMs: 0 },
+      ...points.slice(index, end + 1).map((point, offset) => ({
+        x: point.x, y: point.y, dtMs: times[index + offset]! - times[index]!,
+      })),
+    ];
+    const steps = planRelativeMotion(segment, { dpi: persona.dpi, pollHz: persona.pollHz, scale });
+    const sent = await sendRelative(steps);
+    if (!sent.ok) {
+      fallback = `relative pointer failed (${sent.error || "helper error"}); used absolute motion`;
+      break;
+    }
+
+    const expected: [number, number] = [points[end]!.x, points[end]!.y];
+    if (DRIFT_CHECK) {
+      const logical = await readCursorPosition(4000);
+      if (logical) {
+        const actual = await pointerCoords(logical[0], logical[1]);
+        const drift = Math.hypot(actual[0] - expected[0], actual[1] - expected[1]);
+        maxDrift = Math.max(maxDrift, drift);
+        strikes = drift > DRIFT_TOLERANCE_PX ? strikes + 1 : 0;
+        if (strikes >= DRIFT_STRIKES) {
+          fallback = `relative pointer drift ${Math.round(drift)}px; switched to absolute motion`;
+          const absolute = await virtualPointer([
+            "reset", "time 0", "at 0",
+            `move ${expected[0]} ${expected[1]} ${extent[0]} ${extent[1]}`,
+          ]);
+          if (!absolute.ok) {
+            return {
+              ok: false, error: absolute.error || "absolute fallback failed", aborted: true,
+              durationMs: times[end]!, steps: end + 1, driftPx: maxDrift, fallback,
+            };
+          }
+          const remaining = points.slice(end + 1);
+          if (remaining.length === 0) {
+            return { ok: true, aborted: false, durationMs: finalMs, steps: points.length, driftPx: maxDrift, fallback };
+          }
+          const rest = await runHumanMotion(remaining, extent, opts);
+          return {
+            ok: rest.ok, error: rest.error, aborted: rest.aborted,
+            durationMs: finalMs - times[end]! + rest.durationMs,
+            steps: end + 1 + rest.steps, driftPx: Math.max(maxDrift, rest.driftPx),
+            fallback: rest.fallback ? `${fallback}; ${rest.fallback}` : fallback,
+          };
+        }
+        const commanded = Math.hypot(expected[0] - chunkStart[0], expected[1] - chunkStart[1]);
+        const observed = Math.hypot(actual[0] - chunkStart[0], actual[1] - chunkStart[1]);
+        if (commanded > 1 && observed > 0) {
+          scale = Math.min(4, Math.max(0.25, scale * (commanded / observed)));
+        }
+        const correction = planRelativeMotion([
+          { x: actual[0], y: actual[1], dtMs: 0 },
+          { x: expected[0], y: expected[1], dtMs: 40 },
+        ], { dpi: persona.dpi, pollHz: persona.pollHz, scale });
+        if (correction.length) await sendRelative(correction);
+        current = expected;
+      } else {
+        current = expected;
+      }
+    } else {
+      current = expected;
+    }
+    index = end + 1;
+  }
+
+  return { ok: true, aborted: false, durationMs: finalMs, steps: points.length, driftPx: maxDrift, fallback };
 }
 
 /** Send a batch of commands to the persistent Wayland virtual keyboard helper. */
@@ -439,6 +554,8 @@ export async function moveCursor(
         {
           rng: session.rng, persona: session.persona, factor: session.factor,
           targetRadius: 24, pathModel: HUMAN_PATH_MODEL,
+          corpus: loadMotionCorpus(),
+          bounds: { minX: 0, minY: 0, maxX: extent[0], maxY: extent[1] },
         }
       );
       advanceSession(session);

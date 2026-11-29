@@ -21,28 +21,54 @@ export interface Persona {
   overshootScale: number;
   /** Frequency of the small hand tremor in Hz. */
   tremorFreqHz: number;
+  /** RMS tremor amplitude in px; a recording overrides this with measured data. */
+  tremorRmsPx: number;
   /** 0..1; higher means shorter, more regular keystrokes. */
   typingSkill: number;
   /** Per-gesture slowing as the session wears on. */
   fatigueRate: number;
+  // v4: context and device-level traits. They are persona constants so a
+  // session behaves like the same person every time, not fresh noise per call.
+  /** +1 right-handed, -1 left-handed; controls perpendicular flips. */
+  handedness: 1 | -1;
+  /** Native pointer resolution used by the optional relative-pointer mode. */
+  dpi: 800 | 1600;
+  /** Hick-Hyman slope in ms per bit of choice. */
+  hickB: number;
+  /** Typing speed used to normalise the Aalto bigram model. */
+  wpm: number;
+  /** Log-space IKI offset for this person. */
+  typingOffset: number;
+  /** Relative-pointer event rate; 125 is the safe default. */
+  pollHz: 125 | 500 | 1000;
+  /** Micro-break interval in actions; 0 disables E6. */
+  breakEvery: number;
 }
 
 export const PERSONAS: Record<PersonaName, Persona> = {
   careful: {
     name: "careful", arcBias: 0.08, sigma: 0.22, overshootScale: 0.035,
-    tremorFreqHz: 5.5, typingSkill: 0.62, fatigueRate: 0.10,
+    tremorFreqHz: 5.5, tremorRmsPx: 0.8, typingSkill: 0.62, fatigueRate: 0.10,
+    handedness: 1, dpi: 800, hickB: 135, wpm: 48, typingOffset: 0.12,
+    pollHz: 125, breakEvery: 0,
   },
   average: {
     name: "average", arcBias: 0.03, sigma: 0.30, overshootScale: 0.055,
-    tremorFreqHz: 7, typingSkill: 0.78, fatigueRate: 0.06,
+    tremorFreqHz: 7, tremorRmsPx: 1.1, typingSkill: 0.78, fatigueRate: 0.06,
+    handedness: 1, dpi: 800, hickB: 115, wpm: 65, typingOffset: 0,
+    pollHz: 125, breakEvery: 0,
   },
   fast: {
     name: "fast", arcBias: -0.02, sigma: 0.38, overshootScale: 0.085,
-    tremorFreqHz: 9, typingSkill: 0.90, fatigueRate: 0.11,
+    tremorFreqHz: 9, tremorRmsPx: 1.4, typingSkill: 0.90, fatigueRate: 0.11,
+    handedness: 1, dpi: 1600, hickB: 92, wpm: 88, typingOffset: -0.14,
+    pollHz: 500, breakEvery: 0,
   },
   relaxed: {
     name: "relaxed", arcBias: 0.05, sigma: 0.26, overshootScale: 0.04,
-    tremorFreqHz: 4.5, typingSkill: 0.68, fatigueRate: 0.03,
+    tremorFreqHz: 4.5, tremorRmsPx: 1.0, typingSkill: 0.68, fatigueRate: 0.03,
+    handedness: -1, dpi: 800, hickB: 125, wpm: 55, typingOffset: 0.06,
+    pollHz: 125, breakEvery: 42,
   },
 };
 
@@ -110,6 +136,8 @@ export interface SessionState {
   /** AR(1) multiplier around 1.0, nudged after every planned gesture. */
   factor: number;
   gestures: number;
+  /** Total human-mode actions, used by the E2 practice curve. */
+  actions: number;
 }
 
 /** AR(1) relaxation back toward 1 with a small persona-scaled jitter. */
@@ -120,13 +148,31 @@ export function nextSessionFactor(previous: number, rng: Rng, persona: Persona):
 }
 
 export function createSessionState(seed = HUMAN_SEED, persona = personaFromName(HUMAN_PERSONA_NAME)): SessionState {
-  return { rng: new Rng(seed), persona, factor: 1, gestures: 0 };
+  return { rng: new Rng(seed), persona, factor: 1, gestures: 0, actions: 0 };
 }
 
 /** Advance the shared session factor once per planned gesture. */
 export function advanceSession(state: SessionState): void {
   state.factor = nextSessionFactor(state.factor, state.rng, state.persona);
   state.gestures += 1;
+  state.actions += 1;
+}
+
+/**
+ * E2: a short practice period slows the first actions by 15–25%, then the
+ * pace settles 10% below baseline and relaxes to 0.85x as the session runs.
+ */
+export function practiceFactor(actions: number, rng?: Rng): number {
+  if (actions <= 0) return rng ? rng.range(1.15, 1.25) : 1.2;
+  if (actions < 8) return rng ? rng.range(1.15, 1.25) : 1.2;
+  if (actions < 20) return Number((1 - ((actions - 8) / 12) * 0.15).toFixed(3));
+  return 0.85;
+}
+
+/** E6: a micro-break only for presets that enable it, every N actions. */
+export function microBreakMs(persona: Persona, gestures: number, rng: Rng): number {
+  if (!persona.breakEvery || gestures <= 0 || gestures % persona.breakEvery !== 0) return 0;
+  return Math.round(rng.range(800, 2500));
 }
 
 const session = createSessionState();

@@ -8,9 +8,11 @@
  */
 
 import { HUMAN_MAX_TOTAL_MS, HUMAN_PATH_MODEL, HUMAN_PASTE_THRESHOLD, HUMAN_SEED } from "./config.js";
+import type { CorpusPoint, MotionCorpus } from "./motion-data.js";
 import {
   PERSONAS, Rng, type Persona,
 } from "./persona.js";
+import type { PersonalTypingStats, TimingStats, TypingModel } from "./typing-data.js";
 
 export interface HumanPoint {
   x: number;
@@ -38,6 +40,10 @@ export interface MoveOptions {
   tremor?: boolean;
   /** Skip duration planning and use this exact budget instead. */
   durationMs?: number;
+  /** v4: real-data corpus; when absent or too distant, v3 is used. */
+  corpus?: MotionCorpus | null;
+  /** Pointer-space bounds used by v4 path clamping. */
+  bounds?: { minX: number; minY: number; maxX: number; maxY: number };
 }
 
 export interface MovePlan {
@@ -48,6 +54,8 @@ export interface MovePlan {
   overshootPx: number;
   arcPx: number;
   pathModel: PathModel;
+  /** Which model produced this plan. */
+  source?: "v3-fallback" | "v4-corpus";
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -105,6 +113,162 @@ export function planDuration(distancePx: number, opts: MoveOptions = {}): number
   return Math.round(clamp(noisy, 90, 3000));
 }
 
+// ---------------------------------------------------------------------------
+// v4: retrieval + transform from a real local recording
+// ---------------------------------------------------------------------------
+
+function angleSector(deg: number): number {
+  return Math.floor((((deg % 360) + 360) % 360) / 45);
+}
+
+function angleDelta(a: number, b: number): number {
+  return (((a - b + 540) % 360) - 180);
+}
+
+function sampleCorpusPath(path: CorpusPoint[], t: number): { along: number; perp: number } {
+  if (path.length === 0) return { along: t, perp: 0 };
+  let i = 1;
+  while (i < path.length - 1 && path[i]!.t < t) i += 1;
+  const a = path[i - 1]!;
+  const b = path[i]!;
+  const span = b.t - a.t || 1;
+  const f = clamp((t - a.t) / span, 0, 1);
+  return { along: a.along + (b.along - a.along) * f, perp: a.perp + (b.perp - a.perp) * f };
+}
+
+function weightedPick<T>(items: readonly T[], weights: readonly number[], rng: Rng): T {
+  const total = weights.reduce((sum, w) => sum + Math.max(1e-6, w), 0);
+  let target = rng.next() * total;
+  for (let i = 0; i < items.length; i++) {
+    target -= Math.max(1e-6, weights[i]!);
+    if (target <= 0) return items[i]!;
+  }
+  return items[items.length - 1]!;
+}
+
+/** Round, clamp, merge duplicates and enforce v3/5.2 step/speed limits. */
+function enforceMoveLimits(
+  points: HumanPoint[], bounds?: MoveOptions["bounds"]
+): HumanPoint[] {
+  const out: HumanPoint[] = [];
+  let elapsed = 0;
+  let previousTime = 0;
+  for (const point of points) {
+    elapsed += point.dtMs;
+    let x = Math.round(point.x);
+    let y = Math.round(point.y);
+    if (bounds) {
+      x = Math.round(clamp(x, bounds.minX, bounds.maxX));
+      y = Math.round(clamp(y, bounds.minY, bounds.maxY));
+    }
+    if (out.length === 0) {
+      out.push({ x, y, dtMs: 0 });
+      continue;
+    }
+    const prev = out[out.length - 1]!;
+    const span = Math.max(1, elapsed - previousTime);
+    const distance = Math.hypot(x - prev.x, y - prev.y);
+    const parts = Math.max(
+      1,
+      Math.ceil(distance / 45),
+      Math.ceil(distance / Math.max(1, (4500 * span) / 1000))
+    );
+    for (let i = 1; i <= parts; i++) {
+      const f = i / parts;
+      out.push({
+        x: Math.round(prev.x + (x - prev.x) * f),
+        y: Math.round(prev.y + (y - prev.y) * f),
+        dtMs: i === parts ? span : Math.max(1, Math.floor(span / parts)),
+      });
+    }
+    previousTime = elapsed;
+  }
+  // Merge equal rounded positions without creating a zero-delay `at`.
+  const merged: HumanPoint[] = [];
+  for (const point of out) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.x === point.x && prev.y === point.y) prev.dtMs += point.dtMs;
+    else merged.push({ ...point });
+  }
+  return merged;
+}
+
+/** v4 plan; returns null when no recorded stroke is close enough. */
+function planMoveFromCorpus(
+  from: Vec, to: Vec, opts: MoveOptions, rng: Rng, persona: Persona, radius: number
+): MovePlan | null {
+  const corpus = opts.corpus;
+  if (!corpus || corpus.strokes.length === 0) return null;
+  const distance = Math.hypot(to.x - from.x, to.y - from.y);
+  const angle = Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI;
+  const sector = angleSector(angle);
+  const ranked = corpus.strokes.map((stroke) => {
+    const d = Math.abs(Math.log(Math.max(1, stroke.distancePx) / Math.max(1, distance)));
+    const a = Math.abs(angleDelta(angle, stroke.angleDeg)) / 45;
+    const w = Math.abs(Math.log(Math.max(4, stroke.targetRadiusPx) / radius));
+    return { stroke, score: d * 1.6 + a * 0.7 + w * 0.5 };
+  }).filter((item) => item.score <= 2.5).sort((a, b) => a.score - b.score).slice(0, 5);
+  if (ranked.length < 2) return null;
+
+  const first = weightedPick(ranked, ranked.map((r) => 1 / (1 + r.score)), rng);
+  const second = weightedPick(
+    ranked.filter((r) => r !== first),
+    ranked.filter((r) => r !== first).map((r) => 1 / (1 + r.score)),
+    rng
+  );
+  const blend = rng.range(0.3, 0.7);
+  const alongScale = distance / Math.max(1, first.stroke.distancePx);
+  const reverse = Math.abs(angleDelta(angle, first.stroke.angleDeg)) > 90;
+  const perpScale = clamp(alongScale, 0.5, 2) * (reverse ? persona.handedness : 1);
+  const ux = (to.x - from.x) / Math.max(1, distance);
+  const uy = (to.y - from.y) / Math.max(1, distance);
+  const px = -uy;
+  const py = ux;
+
+  const width = Math.max(8, radius * 2);
+  const id = Math.log2(distance / width + 1);
+  const fitts = clamp(corpus.fitts.a + corpus.fitts.b * id, 140, 1600);
+  const pace = clamp(opts.factor ?? 1, 0.75, 1.4);
+  const durationMs = Math.max(1, Math.round(opts.durationMs ?? clamp(
+    fitts * pace * rng.lognormal(0, persona.sigma * 0.5), 140, 1600
+  )));
+
+  const stepCount = clamp(Math.ceil(distance / 12) + 2, 8, 90);
+  const times = timeline(stepCount, durationMs, rng, true);
+  const tremorRms = corpus.tremor.rmsPx > 0 ? corpus.tremor.rmsPx : persona.tremorRmsPx;
+  const points: HumanPoint[] = times.map((ms, index) => {
+    const nt = ms / Math.max(1, durationMs);
+    const a = sampleCorpusPath(first.stroke.path, nt);
+    const b = sampleCorpusPath(second.stroke.path, nt);
+    const along = blend * a.along + (1 - blend) * b.along;
+    const perp = (blend * a.perp + (1 - blend) * b.perp) * perpScale;
+    const noise = opts.tremor === false ? 0 : rng.normal() * tremorRms;
+    return {
+      x: Math.round(from.x + ux * distance * along + px * (distance * perp + noise)),
+      y: Math.round(from.y + uy * distance * along + py * (distance * perp + noise)),
+      dtMs: index === 0 ? 0 : ms - times[index - 1]!,
+    };
+  });
+  const final = points[points.length - 1]!;
+  final.x = Math.round(to.x);
+  final.y = Math.round(to.y);
+  const limited = enforceMoveLimits(points, opts.bounds);
+  const last = limited[limited.length - 1]!;
+  last.x = Math.round(to.x);
+  last.y = Math.round(to.y);
+
+  return {
+    points: limited,
+    durationMs,
+    steps: limited.length,
+    corrections: first.stroke.subMoves,
+    overshootPx: first.stroke.overshootPx * alongScale,
+    arcPx: first.stroke.maxPerpRatio * distance,
+    pathModel: opts.pathModel ?? HUMAN_PATH_MODEL,
+    source: "v4-corpus",
+  };
+}
+
 /**
  * Full human mouse plan: Fitts/lognormal duration, arced Bezier motion,
  * distance-dependent overshoot, overlapping corrective sub-moves, tremor and
@@ -121,8 +285,12 @@ export function planMove(from: Vec, to: Vec, opts: MoveOptions = {}): MovePlan {
   })));
   const result: MovePlan = {
     points: [], durationMs, steps: 0, corrections: 0,
-    overshootPx: 0, arcPx: 0, pathModel: model,
+    overshootPx: 0, arcPx: 0, pathModel: model, source: "v3-fallback",
   };
+  if (distance >= 5 && opts.corpus && model !== "minjerk") {
+    const fromCorpus = planMoveFromCorpus(from, to, opts, rng, persona, radius);
+    if (fromCorpus) return fromCorpus;
+  }
   if (distance < 5) {
     result.points = [{ x: Math.round(to.x), y: Math.round(to.y), dtMs: durationMs }];
     result.steps = 1;
@@ -266,6 +434,180 @@ export function humanPath(from: Vec, to: Vec, durationMs: number): HumanPoint[] 
   }).points;
 }
 
+// ---------------------------------------------------------------------------
+// v4 layer 2: context-aware timing around the core gesture
+// ---------------------------------------------------------------------------
+
+/** F4: Shift and higher modifiers lead the main key by 25–60ms. */
+export function modifierGapMs(rng: Rng): number {
+  return rng.int(25, 60);
+}
+
+/** E1: Hick-Hyman choice reaction time; n<=1 needs no extra decision delay. */
+export function hickReactionMs(choices: number, rng: Rng, persona: Persona): number {
+  if (!Number.isFinite(choices) || choices <= 1) return 0;
+  const n = clamp(Math.round(choices), 2, 64);
+  const base = 200 + persona.hickB * Math.log2(n + 1);
+  const noisy = base * rng.lognormal(0, 0.08);
+  return clamp(Math.round(noisy), 200, 1500);
+}
+
+function clampPoint(
+  point: HumanPoint, bounds?: { minX: number; minY: number; maxX: number; maxY: number }
+): HumanPoint {
+  if (!bounds) return point;
+  return {
+    x: Math.round(clamp(point.x, bounds.minX, bounds.maxX)),
+    y: Math.round(clamp(point.y, bounds.minY, bounds.maxY)),
+    dtMs: point.dtMs,
+  };
+}
+
+/** E3: a 1–2px hover adjustment over 120–300ms that returns to the same point. */
+export function hoverPoints(
+  center: Vec, rng: Rng, bounds?: { minX: number; minY: number; maxX: number; maxY: number }
+): HumanPoint[] {
+  const duration = rng.int(120, 300);
+  const first = Math.max(40, Math.floor(duration / 2));
+  const dx = rng.int(-2, 2) || (rng.bool() ? 1 : -1);
+  const dy = rng.int(-2, 2) || (rng.bool() ? 1 : -1);
+  return [
+    clampPoint({ x: center.x, y: center.y, dtMs: 0 }, bounds),
+    clampPoint({ x: center.x + dx, y: center.y + dy, dtMs: first }, bounds),
+    clampPoint({ x: center.x, y: center.y, dtMs: duration - first }, bounds),
+  ];
+}
+
+/** E4: idle parking drift. 40% small jitter, 35% short arc, 25% slow settle. */
+export function parkPoints(
+  center: Vec, rng: Rng, bounds?: { minX: number; minY: number; maxX: number; maxY: number },
+  enabled = true
+): HumanPoint[] {
+  if (!enabled) return [{ x: Math.round(center.x), y: Math.round(center.y), dtMs: 0 }];
+  const duration = rng.int(400, 900);
+  const pick = rng.next();
+  const amplitude = pick < 0.4 ? rng.int(1, 3) : pick < 0.75 ? rng.int(3, 7) : rng.int(6, 12);
+  const dx = rng.int(-amplitude, amplitude) || amplitude;
+  const dy = rng.int(-amplitude, amplitude) || -amplitude;
+  const first = Math.max(40, Math.round(duration * rng.range(0.35, 0.55)));
+  const second = Math.max(first + 40, Math.round(duration * rng.range(0.65, 0.8)));
+  const middle = pick < 0.4
+    ? { x: center.x + dx, y: center.y + dy }
+    : pick < 0.75
+      ? { x: center.x + Math.round(dx * 0.6), y: center.y + Math.round(dy * 1.2) }
+      : { x: center.x + dx, y: center.y + Math.round(dy * 0.4) };
+  return [
+    clampPoint({ x: center.x, y: center.y, dtMs: 0 }, bounds),
+    clampPoint({ x: middle.x, y: middle.y, dtMs: first }, bounds),
+    clampPoint({ x: center.x + Math.round(dx * 0.4), y: center.y + Math.round(dy * 0.5), dtMs: second - first }, bounds),
+    clampPoint({ x: center.x, y: center.y, dtMs: duration - second }, bounds),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// v4 layer 3 F1: relative pointer planning with DPI/remainder and poll slots
+// ---------------------------------------------------------------------------
+
+export interface RelativeStep {
+  /** Delay since the previous relative event. */
+  dtMs: number;
+  /** Relative motion sent to the virtual pointer, in compositor pixels. */
+  dx: number;
+  dy: number;
+}
+
+export interface RelativeOptions {
+  dpi?: 800 | 1600;
+  pollHz?: 125 | 500 | 1000;
+  /** Closed-loop correction learned from measured pointer movement. */
+  scale?: number;
+  maxSteps?: number;
+}
+
+function pathPositionAt(points: HumanPoint[], ms: number): Vec {
+  if (points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1 || ms <= 0) return { x: points[0]!.x, y: points[0]!.y };
+  let elapsed = 0;
+  for (let i = 1; i < points.length; i++) {
+    const previousElapsed = elapsed;
+    elapsed += points[i]!.dtMs;
+    if (ms <= elapsed || i === points.length - 1) {
+      const span = Math.max(1, elapsed - previousElapsed);
+      const f = clamp((ms - previousElapsed) / span, 0, 1);
+      const a = points[i - 1]!;
+      const b = points[i]!;
+      return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+    }
+  }
+  const last = points[points.length - 1]!;
+  return { x: last.x, y: last.y };
+}
+
+/**
+ * Convert an absolute human path into poll-rate relative deltas. DPI is used
+ * only for sub-pixel remainder quantization: the compositor still receives
+ * pixel-space wl_fixed deltas, so this stays safe on Hyprland in absolute
+ * fallback mode and can be calibrated by the F1 closed loop when enabled.
+ */
+export function planRelativeMotion(points: HumanPoint[], opts: RelativeOptions = {}): RelativeStep[] {
+  if (points.length < 2) return [];
+  const dpi = opts.dpi === 1600 ? 1600 : 800;
+  const pollHz = opts.pollHz === 1000 ? 1000 : opts.pollHz === 500 ? 500 : 125;
+  const interval = Math.max(1, Math.round(1000 / pollHz));
+  const total = points.reduce((sum, point) => sum + point.dtMs, 0);
+  if (total <= 0) return [];
+  const maxSteps = Math.max(1, opts.maxSteps ?? 300);
+  const slotCount = Math.min(maxSteps, Math.max(1, Math.ceil(total / interval)));
+  const slotMs = Math.max(1, Math.ceil(total / slotCount));
+  const scale = clamp(opts.scale ?? 1, 0.2, 5);
+  const countsPerPixel = dpi / 96;
+  let remainderX = 0;
+  let remainderY = 0;
+  let previousTime = 0;
+  let previous = { x: points[0]!.x, y: points[0]!.y };
+  let emitted = { ...previous };
+  const steps: RelativeStep[] = [];
+
+  for (let slot = 1; slot <= slotCount; slot++) {
+    const at = Math.min(total, slot * slotMs);
+    const target = pathPositionAt(points, at);
+    const rawX = (target.x - previous.x) * scale * countsPerPixel + remainderX;
+    const rawY = (target.y - previous.y) * scale * countsPerPixel + remainderY;
+    const wholeX = Math.trunc(rawX);
+    const wholeY = Math.trunc(rawY);
+    remainderX = rawX - wholeX;
+    remainderY = rawY - wholeY;
+    const dx = wholeX / countsPerPixel;
+    const dy = wholeY / countsPerPixel;
+    emitted = { x: emitted.x + dx, y: emitted.y + dy };
+    if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+      steps.push({
+        dtMs: at - previousTime,
+        dx: Number(dx.toFixed(4)),
+        dy: Number(dy.toFixed(4)),
+      });
+    }
+    previousTime = at;
+    previous = target;
+  }
+
+  // Quantization can leave a sub-pixel residue; fold it into the final event
+  // so the last relative motion lands exactly on the requested endpoint.
+  const final = points[points.length - 1]!;
+  const residueX = final.x - emitted.x;
+  const residueY = final.y - emitted.y;
+  if (Math.abs(residueX) > 1e-6 || Math.abs(residueY) > 1e-6) {
+    if (steps.length) {
+      const last = steps[steps.length - 1]!;
+      last.dx = Number((last.dx + residueX).toFixed(4));
+      last.dy = Number((last.dy + residueY).toFixed(4));
+    } else {
+      steps.push({ dtMs: total, dx: Number(residueX.toFixed(4)), dy: Number(residueY.toFixed(4)) });
+    }
+  }
+  return steps;
+}
+
 export interface ClickTimings {
   preMs: number;
   holdMs: number;
@@ -273,10 +615,11 @@ export interface ClickTimings {
   postMs: number;
 }
 
-export function planClickTimings(rng: Rng, persona: Persona): ClickTimings {
+export function planClickTimings(rng: Rng, persona: Persona, choices = 1): ClickTimings {
   const pace = clamp(1 + (persona.typingSkill - 0.78) * 0.5, 0.75, 1.3);
+  const decision = hickReactionMs(choices, rng, persona);
   return {
-    preMs: Math.round(rng.int(80, 250) * pace),
+    preMs: decision || Math.round(rng.int(80, 250) * pace),
     holdMs: rng.int(50, 130),
     doubleGapMs: rng.int(70, 140),
     postMs: Math.round(rng.int(100, 300) * pace),
@@ -340,6 +683,10 @@ export interface TypingOptions {
   maxTotalMs?: number;
   /** B7: opt-in typos with guaranteed self-correction. */
   errors?: boolean;
+  /** v4: Aalto-derived bigram/hold model. Without it the v3 planner is used. */
+  typingModel?: TypingModel | null;
+  /** v4: optional timing-only finger-class calibration. */
+  personalTyping?: PersonalTypingStats | null;
 }
 
 export interface TypingStep {
@@ -348,6 +695,8 @@ export interface TypingStep {
   chunk: number;
   finger: "L" | "R" | null;
   isPause: boolean;
+  /** Planned key-down duration from measured hold statistics. */
+  holdMs?: number;
   /** True for a deliberate typo or its Backspace; never part of the final text. */
   isCorrection?: boolean;
 }
@@ -361,6 +710,8 @@ export interface TypingPlan {
   output: string;
   pasteWords: string[];
   forcedPaste: boolean;
+  /** Which model produced this plan. */
+  source?: "v3-fallback" | "v4-aalto";
 }
 
 const QWERTY_ROWS = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"];
@@ -393,6 +744,48 @@ function fingerFor(ch: string): "L" | "R" | null {
   if ("dfvc".includes(lower)) return "L";
   if ("ghjbnm".includes(lower)) return "R";
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// v4: Aalto bigram model. All helpers are pure; the same key always receives
+// the same stable deviation, so a bigram keeps its character across sessions.
+// ---------------------------------------------------------------------------
+
+function stableNormal(key: string): number {
+  let h1 = 2166136261;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < key.length; i++) {
+    const code = key.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ code, 2246822519) >>> 0;
+  }
+  const u = Math.max(1e-9, ((h1 >>> 0) + 1) / 4294967297);
+  const v = Math.max(1e-9, ((h2 >>> 0) + 1) / 4294967297);
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function v4BigramKey(previous: string | null, ch: string): string {
+  if (!previous) return "";
+  const norm = (value: string) => value === " " ? "sp" : value.toLowerCase();
+  return norm(previous) + norm(ch);
+}
+
+function clampLogMs(value: number): number {
+  return clamp(value, Math.log(30), Math.log(5000));
+}
+
+function v4Mu(stats: TimingStats | undefined, fallback: number): number {
+  return stats && stats.n > 0 ? stats.mu : fallback;
+}
+
+function v4Sigma(stats: TimingStats | undefined): number {
+  return stats && stats.n >= 10 ? clamp(stats.sigma, 0.08, 0.55) : 0.3;
+}
+
+function v4PauseBonus(stats: TimingStats | undefined, rng: Rng): number {
+  if (!stats || stats.n < 10) return 0;
+  const extra = rng.lognormal(stats.mu, clamp(stats.sigma, 0.08, 0.5)) - Math.exp(stats.mu);
+  return clamp(Math.round(extra), 0, 400);
 }
 
 const FAST_BIGRAMS = new Set([
@@ -428,6 +821,14 @@ export function planTyping(text: string, opts: TypingOptions = {}): TypingPlan {
   const chars = Array.from(text);
   const skill = clamp(persona.typingSkill, 0.3, 0.98);
   const baseDelay = Math.round(150 - 85 * skill);
+  const model = opts.typingModel ?? null;
+  const personal = opts.personalTyping ?? null;
+  const modelReady = !!model && Object.keys(model.bigrams).length > 0;
+  const source = modelReady ? "v4-aalto" as const : "v3-fallback" as const;
+  const globalMu = model ? v4Mu(model.overall, Math.log(140)) : Math.log(140);
+  const wpmOffset = model ? Math.log(clamp(model.referenceWpm / persona.wpm, 0.6, 1.7)) : 0;
+  const paceOffset = -Math.log(clamp(opts.factor ?? 1, 0.75, 1.4));
+  let rhythm = 0;
 
   const steps: TypingStep[] = [];
   let chunk = 0;
@@ -445,30 +846,62 @@ export function planTyping(text: string, opts: TypingOptions = {}): TypingPlan {
   for (const ch of chars) {
     const pause = ch === " " || /[.,!?:;\n]/.test(ch);
     if (pause && previous !== null && previous !== " ") chunk += 1;
-
-    let delay = baseDelay + rng.int(-12, 28);
     const pos = qwertyPosition(ch);
-    const prevPos = previous ? qwertyPosition(previous) : null;
-    if (pos && prevPos) {
-      const travel = Math.hypot(pos[0] - prevPos[0], pos[1] - prevPos[1]);
-      delay += Math.round(travel * 18);
-      const bigram = ch.toLowerCase();
-      const prevLower = previous!.toLowerCase();
-      if (FAST_BIGRAMS.has(prevLower + bigram)) delay -= rng.int(8, 24);
-    }
     const finger = fingerFor(ch);
-    if (finger && finger === previousFinger) delay += rng.int(20, 55);
-    if (!typeable(ch)) delay = Math.round(delay * 1.35);
-    if (ch === " ") delay += rng.int(25, 70);
-    if (/[.,!?:;\n]/.test(ch)) delay += rng.int(120, 260);
+    let holdMs: number | undefined;
+    let delay: number;
+
+    if (modelReady && model) {
+      const key = v4BigramKey(previous, ch);
+      const stats = key ? model.bigrams[key] : undefined;
+      let mu = v4Mu(stats, globalMu)
+        + persona.typingOffset + wpmOffset + paceOffset
+        + stableNormal(`deviation:${key || "-"}`) * 0.08;
+      rhythm = 0.75 * rhythm + rng.normal() * 0.05;
+      mu += rhythm;
+      if (personal && previousFinger && finger) {
+        const pair = `${previousFinger}:${finger}`;
+        const personalStats = personal.ikis[pair];
+        if (personalStats && personalStats.n >= 10) {
+          mu += clamp(personalStats.mu - globalMu, -0.25, 0.25) * 0.5;
+        }
+      }
+      delay = clamp(Math.round(rng.lognormal(clampLogMs(mu), v4Sigma(stats))), 30, 2000);
+      const roll = key ? model.rollover[key] : undefined;
+      if (roll !== undefined && rng.next() < roll) delay = Math.max(30, Math.round(delay * 0.75));
+      if (ch === " ") delay += v4PauseBonus(model.wordPauses, rng);
+      if (/[.,!?:;\n]/.test(ch) || (previous && /[.,!?:;]/.test(previous))) {
+        delay += v4PauseBonus(model.punctPauses, rng);
+      }
+      const holdStat = model.holds[ch === " " ? "sp" : ch.toLowerCase()]
+        ?? model.holds[personal && finger ? finger : "sp"];
+      if (holdStat && holdStat.n >= 10) {
+        holdMs = clamp(Math.round(Math.exp(holdStat.mu)), 12, 180);
+      }
+    } else {
+      delay = baseDelay + rng.int(-12, 28);
+      const prevPos = previous ? qwertyPosition(previous) : null;
+      if (pos && prevPos) {
+        const travel = Math.hypot(pos[0] - prevPos[0], pos[1] - prevPos[1]);
+        delay += Math.round(travel * 18);
+        const bigram = ch.toLowerCase();
+        const prevLower = previous!.toLowerCase();
+        if (FAST_BIGRAMS.has(prevLower + bigram)) delay -= rng.int(8, 24);
+      }
+      if (finger && finger === previousFinger) delay += rng.int(20, 55);
+      if (!typeable(ch)) delay = Math.round(delay * 1.35);
+      if (ch === " ") delay += rng.int(25, 70);
+      if (/[.,!?:;\n]/.test(ch)) delay += rng.int(120, 260);
+      delay = Math.max(12, Math.round(delay * clamp(1 / (opts.factor ?? 1), 0.75, 1.4)));
+    }
+
     untilThought -= 1;
     if (untilThought <= 0 && !pause) {
       delay += rng.int(140, 360);
       untilThought = rng.int(6, 13);
     }
-    delay = Math.max(12, Math.round(delay * clamp(1 / (opts.factor ?? 1), 0.75, 1.4)));
     const step: TypingStep = {
-      ch, delayMs: delay, chunk, finger, isPause: pause,
+      ch, delayMs: Math.max(12, Math.round(delay)), chunk, finger, isPause: pause, holdMs,
     };
 
     const allowTypos = opts.errors ?? false;
@@ -505,12 +938,13 @@ export function planTyping(text: string, opts: TypingOptions = {}): TypingPlan {
     return {
       steps: pasteSteps, totalMs: pasteTotal, action, chunks: pasteSteps.length,
       output: text, pasteWords: words.map((word) => word.replace(/\s+$/, "")), forcedPaste,
+      source,
     };
   }
 
   return {
     steps, totalMs: total, action, chunks: chunk + 1,
-    output: reconstruct(steps), pasteWords: [], forcedPaste: false,
+    output: reconstruct(steps), pasteWords: [], forcedPaste: false, source,
   };
 }
 

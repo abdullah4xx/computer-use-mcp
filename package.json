@@ -16,7 +16,12 @@
     "dev": "tsx watch src/index.ts",
     "smoke": "tsx scripts/smoke.ts",
     "test:human": "tsx scripts/human-test.ts && tsx scripts/plot-human.ts",
-    "plot:human": "tsx scripts/plot-human.ts"
+    "plot:human": "tsx scripts/plot-human.ts",
+    "report:human": "tsx scripts/humanness-report.ts",
+    "record:mouse": "tsx scripts/record-mouse.ts",
+    "build:corpus": "tsx scripts/build-motion-corpus.ts",
+    "build:typing": "tsx scripts/build-typing-model.ts",
+    "record:typing": "tsx scripts/record-typing.ts"
   },
   "engines": {
     "node": ">=20.3"
