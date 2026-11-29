@@ -220,6 +220,17 @@ export function pressKeySpec(keys: string[]): KeySpec {
   return { key: main.key, mods: [...mods].join(" ") };
 }
 
+/** Hold or release modifier keys for the whole duration of a GUI gesture. */
+export async function setVirtualModifiers(
+  keys: string[], down: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const unique = [...new Set(keys.map((key) => key.trim()).filter(Boolean))];
+  if (!unique.length) return { ok: true };
+  const lines = unique.map((key) => `${down ? "down" : "up"} ${pressKeySpec([key]).key}`);
+  const result = await virtualKeyboard(lines);
+  return { ok: result.ok, error: result.error };
+}
+
 const MOUSE_BUTTON: Record<string, number> = { left: 1, middle: 2, right: 3 };
 
 const MODE_PARAM = z.enum(["human", "agent"]).optional()
@@ -354,6 +365,8 @@ export interface DragRequest {
   mode?: InputMode;
   /** Human mode: pause after pressing and before releasing (planDrag). */
   hold_pause_ms?: number;
+  /** Hover at the source before pressing the button; 0 disables it. */
+  hover_ms?: number;
 }
 
 /**
@@ -381,6 +394,8 @@ export async function performMouseDrag(request: DragRequest): Promise<{ ok: bool
     if (typeof end === "string") return { ok: false, error: end };
     const approach = await humanNavigate(start, extent, 16);
     if (!approach.ok) return { ok: false, error: approach.error || "move to drag start failed" };
+    const hover = Math.max(0, Math.min(1000, request.hover_ms ?? 0));
+    if (hover > 0) await sleep(hover);
     let drag: NavigateResult | null = null;
     try {
       const down = await virtualPointer([`button ${code} 1`]);
@@ -401,6 +416,8 @@ export async function performMouseDrag(request: DragRequest): Promise<{ ok: bool
 
   const moved = await moveCursor(from_x, from_y, { smooth: true });
   if (moved.error) return { ok: false, error: moved.error };
+  const hover = Math.max(0, Math.min(1000, request.hover_ms ?? 0));
+  if (hover > 0) await sleep(hover);
   const path = movementLines(
     await pointerCoords(from_x, from_y),
     await pointerCoords(to_x, to_y),

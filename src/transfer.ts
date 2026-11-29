@@ -109,6 +109,24 @@ export async function verifyTransferItem(
   return { file, exists, size, match, source: sourceState, reason };
 }
 
+/** Copy into a directory, verify by size, and leave the source untouched. */
+export async function safeCopy(
+  source: string, destination: string, timeoutMs = 5000
+): Promise<{ ok: boolean; reason?: string }> {
+  try {
+    const sourceStat = await stat(source);
+    await mkdir(destination, { recursive: true });
+    const target = join(destination, basename(source));
+    if (sourceStat.isDirectory()) await cp(source, target, { recursive: true });
+    else await copyFile(source, target);
+    const row = await verifyTransferItem(source, destination, "size", "kept", timeoutMs);
+    if (!row.match) return { ok: false, reason: row.reason || "destination size mismatch" };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /** Copy, verify by size, then remove the source; never delete on failed verification. */
 export async function safeMove(
   source: string, destination: string, timeoutMs = 5000

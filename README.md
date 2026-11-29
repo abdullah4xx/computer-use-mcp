@@ -16,8 +16,8 @@ environment variables.
 
 ## Tools
 
-82 tools covering input, screen, windows/workspaces, clipboard, media, system,
-files, captures, recordings, file-manager GUI transfers and safety. The rotating JSONL audit log lives at
+84 tools covering input, screen, windows/workspaces, clipboard, media, system,
+files, captures, recordings, GUI gestures, file-manager transfers and safety. The rotating JSONL audit log lives at
 `~/.config/computer-use-mcp/audit.jsonl`; human-readable change notes in
 `~/editagent` are opt-in with `COMPUTER_USE_EDITAGENT=1`.
 
@@ -60,6 +60,19 @@ fm_paste({window: "class:nautilus"})
 
 Conflict dialogs are never resolved automatically. Tools return `NEEDS_DECISION`
 with untrusted OCR text and button coordinates; ask the user before choosing.
+
+Drag-and-drop and transfer fallbacks share the same target resolver. `app` targets
+use editable profiles in `~/.config/computer-use-mcp/app-profiles.json`:
+
+```js
+drag_and_drop({source: {kind: "path", path: "~/Downloads/a.txt"}, destination: {kind: "path", path: "~/Documents"}})
+transfer_files({sources: ["~/Downloads/a.txt", "~/Downloads/b.txt"], destination: "~/Documents"})
+```
+
+In human mode `transfer_files` tries visible drag, then file clipboard, then a
+verified filesystem copy. Agent mode uses the filesystem copy directly. A drag
+shorter than 14px is refused, and every gesture releases buttons and modifiers
+even when cancelled.
 
 ## Kill switch
 

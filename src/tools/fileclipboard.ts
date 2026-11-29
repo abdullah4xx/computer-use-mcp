@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { audit, OCR_LANGUAGE, pathAllowed } from "../config.js";
+import { audit, OCR_LANGUAGE, pathAllowed, type InputMode } from "../config.js";
 import { restoreClipboard, saveClipboard, writeClipboard } from "../clipboard.js";
 import { requireControl } from "../cursor.js";
 import {
@@ -47,6 +47,46 @@ async function setUris(raw: string, primary: boolean): Promise<{ ok: boolean; ba
   };
 }
 
+/** Shared clipboard writer used by copy_files_to_clipboard and transfer_files. */
+export async function writeFileUris(
+  paths: string[], selection: "clipboard" | "primary" = "clipboard", verify = true
+): Promise<{
+  ok: boolean;
+  backend: string;
+  paths: string[];
+  uris: string[];
+  verification: string;
+  error?: string;
+}> {
+  const valid = await validatePaths(paths);
+  if (!valid.ok) return { ok: false, backend: "none", paths: [], uris: [], verification: "skipped", error: valid.error };
+  const payload = uriList(valid.paths);
+  const written = await setUris(payload, selection === "primary");
+  if (!written.ok) {
+    return { ok: false, backend: written.backend, paths: valid.paths, uris: [], verification: "skipped", error: written.error };
+  }
+  await sleep(200);
+  if (verify) {
+    const read = await readUris(selection === "primary");
+    if (!read.ok) {
+      return {
+        ok: false, backend: written.backend, paths: valid.paths, uris: [], verification: "failed",
+        error: read.error || "Could not read the clipboard",
+      };
+    }
+    if (normaliseUriList(read.raw || "") !== payload) {
+      return {
+        ok: false, backend: written.backend, paths: valid.paths, uris: [], verification: "mismatch",
+        error: "Clipboard URI list did not match the requested files",
+      };
+    }
+  }
+  return {
+    ok: true, backend: written.backend, paths: valid.paths,
+    uris: parseUriList(payload).uris, verification: verify ? "verified" : "skipped",
+  };
+}
+
 async function readUris(primary: boolean): Promise<UriRead> {
   if (!await hasCommand("wl-paste")) return { ok: false, error: dependencyMissing("wl-paste") };
   const args = [...(primary ? ["--primary"] : []), "-t", "text/uri-list", "--no-newline"];
@@ -75,7 +115,7 @@ async function windows(): Promise<WindowInfo[]> {
 }
 
 /** Inspect the current screen for a conflict dialog without sending any input. */
-async function currentConflict(): Promise<ClipboardConflict | null> {
+export async function checkScreenConflict(): Promise<ClipboardConflict | null> {
   const list = await windows();
   let tsv = "";
   if (await hasCommand("tesseract")) {
@@ -124,7 +164,7 @@ async function validatePaths(paths: string[]): Promise<{ ok: true; paths: string
 }
 
 /** Use the standard FileManager1 D-Bus API to reveal or select items. */
-async function showItems(paths: string[], foldersOnly: boolean): Promise<{
+export async function revealPaths(paths: string[], foldersOnly: boolean): Promise<{
   ok: boolean;
   error?: string;
   newWindow?: string | null;
@@ -180,11 +220,25 @@ async function pasteName(name: string, window: string): Promise<{
   };
 }
 
+/** Shared Ctrl+V paste used by fm_paste and transfer_files. */
+export async function pasteFileClipboard(
+  window: string, mode?: InputMode, waitMs = 700
+): Promise<{ ok: boolean; error?: string; conflict?: ClipboardConflict }> {
+  const pressed = await performKeyPress({
+    keys: ["ctrl", "v"], window, context: "file-manager:paste", mode,
+  });
+  if (!pressed.ok) return { ok: false, error: pressed.error || "Ctrl+V failed" };
+  await sleep(waitMs);
+  const conflict = await checkScreenConflict() || undefined;
+  return { ok: true, conflict };
+}
+
 /** Shared result after an action that may open a file-manager conflict dialog. */
 async function finishWithConflictCheck(
-  ok: boolean, summary: string, auditTool: string, details: Record<string, unknown>
+  ok: boolean, summary: string, auditTool: string, details: Record<string, unknown>,
+  knownConflict?: ClipboardConflict | null
 ): Promise<ReturnType<typeof textResult>> {
-  const conflict = await currentConflict();
+  const conflict = knownConflict !== undefined ? knownConflict : await checkScreenConflict();
   if (conflict) {
     await audit(auditTool, { ...details, conflict: true }, false);
     return textResult(conflictSummary(conflict));
@@ -212,31 +266,16 @@ export function registerFileClipboardTools(server: McpServer): void {
     async ({ paths, selection, verify }) => {
       const started = Date.now();
       try {
-        const valid = await validatePaths(paths);
-        if (!valid.ok) return fail(valid.error);
-        const payload = uriList(valid.paths);
-        const written = await setUris(payload, selection === "primary");
-        if (!written.ok) return fail(written.error || "Could not set the clipboard");
-        await sleep(200);
-        let verification: string;
-        let verified = true;
-        if (verify) {
-          const read = await readUris(selection === "primary");
-          if (!read.ok) return fail(read.error || "Could not read the clipboard");
-          verified = normaliseUriList(read.raw || "") === payload;
-          verification = verified ? "verified" : "mismatch";
-        } else {
-          verification = "skipped";
-        }
-        const uris = parseUriList(payload).uris;
+        const written = await writeFileUris(paths, selection, verify);
         await audit("copy_files_to_clipboard", {
-          paths: valid.paths, uris, selection, backend: written.backend,
-          verify, verification, duration_ms: Date.now() - started,
-        }, verified);
+          paths: written.paths, uris: written.uris, selection, backend: written.backend,
+          verify, verification: written.verification, duration_ms: Date.now() - started,
+        }, written.ok);
+        if (!written.ok) return fail(written.error || "Could not set the clipboard");
         return textResult([
-          `Copied ${uris.length} file URI(s) to the ${selection} via ${written.backend}.`,
-          ...uris.map((u) => `  ${u}`),
-          `Verification: ${verification}.`,
+          `Copied ${written.uris.length} file URI(s) to the ${selection} via ${written.backend}.`,
+          ...written.uris.map((u) => `  ${u}`),
+          `Verification: ${written.verification}.`,
         ].join("\n"));
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
@@ -272,8 +311,8 @@ export function registerFileClipboardTools(server: McpServer): void {
         const openPath = info.isDirectory() ? target : dirname(target);
         const useDbus = reveal && !info.isDirectory();
         const result = useDbus
-          ? await showItems([target], false)
-          : await showItems([openPath], true);
+          ? await revealPaths([target], false)
+          : await revealPaths([openPath], true);
         let method = result.method;
         let newWindow = result.newWindow ?? null;
         if (!result.ok) {
@@ -325,7 +364,7 @@ export function registerFileClipboardTools(server: McpServer): void {
         if (!control.ok) return fail(control.error);
         const valid = await validatePaths(paths);
         if (!valid.ok) return fail(valid.error);
-        const result = await showItems(valid.paths, false);
+        const result = await revealPaths(valid.paths, false);
         if (!result.ok) return fail(result.error || "Could not select files");
         const selector = result.newWindow ? `address:${result.newWindow}` : window;
         const focusWarning = selector.trim().toLowerCase() === "activewindow"
@@ -429,14 +468,11 @@ export function registerFileClipboardTools(server: McpServer): void {
     },
     async ({ window, wait_ms, mode }) => {
       const started = Date.now();
-      const pressed = await performKeyPress({
-        keys: ["ctrl", "v"], window, context: "file-manager:paste", mode,
-      });
-      if (!pressed.ok) return fail(pressed.error || "Ctrl+V failed");
-      await sleep(wait_ms);
+      const pasted = await pasteFileClipboard(window, mode, wait_ms);
+      if (!pasted.ok) return fail(pasted.error || "Ctrl+V failed");
       return await finishWithConflictCheck(
         true, "Pasted the clipboard into the focused file manager.", "fm_paste",
-        { window, wait_ms, duration_ms: Date.now() - started }
+        { window, wait_ms, duration_ms: Date.now() - started }, pasted.conflict
       );
     }
   );
@@ -507,7 +543,7 @@ export function registerFileClipboardTools(server: McpServer): void {
       const valid = await validatePaths([path]);
       if (!valid.ok) return fail(valid.error);
       const source = valid.paths[0]!;
-      const selected = await showItems([source], false);
+      const selected = await revealPaths([source], false);
       if (!selected.ok) return fail(selected.error || "Could not select the file");
       const selector = selected.newWindow ? `address:${selected.newWindow}` : window;
       const f2 = await performKeyPress({ keys: ["f2"], window: selector, context: "file-manager:rename", mode });

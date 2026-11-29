@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { isDisabled } from "./config.js";
 import { restoreAgentCursor } from "./cursor.js";
+import { installGestureCleanup } from "./gestures.js";
 import { SERVER_INSTRUCTIONS } from "./guide.js";
 import { rememberSessionStartLayout } from "./session.js";
 import { fail } from "./lib.js";
@@ -18,6 +19,7 @@ import { registerRecordingTools } from "./tools/recording.js";
 import { registerSafetyTools } from "./tools/safety.js";
 import { registerScreenTools } from "./tools/screen.js";
 import { registerSystemTools } from "./tools/system.js";
+import { registerTransferTools } from "./tools/transfer.js";
 import { registerWindowTools } from "./tools/window.js";
 
 /** Tools that must remain available when the global kill switch is off. */
@@ -48,6 +50,7 @@ function createServer(): McpServer {
   registerSystemTools(server);
   registerFileTools(server);
   registerFileClipboardTools(server);
+  registerTransferTools(server);
   registerRecordingTools(server);
   registerSafetyTools(server);
   return server;
@@ -55,6 +58,7 @@ function createServer(): McpServer {
 
 void rememberSessionStartLayout();
 installRecorderShutdownHooks();
+installGestureCleanup();
 serveStdio(createServer);
 console.error("computer-use-mcp-server ready on stdio");
 
