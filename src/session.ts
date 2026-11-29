@@ -36,6 +36,33 @@ async function windowsForPid(pid: number): Promise<Client[]> {
   }
 }
 
+/** Wait for a window that was not in `before` and return its address. */
+export async function waitForNewWindow(before: Set<string>, timeoutMs: number): Promise<string | null> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  for (;;) {
+    const r = await runCommand("hyprctl", ["clients", "-j"], { timeoutMs: 3000 });
+    try {
+      const current = parseJson<Client[]>(r.stdout);
+      const fresh = current.find((w) => w.address && !before.has(w.address.toLowerCase()));
+      if (fresh) return fresh.address;
+    } catch {
+      // hyprctl can answer with a transient error while an app is starting.
+    }
+    if (Date.now() >= deadline) return null;
+    await sleep(200);
+  }
+}
+
+/** Snapshot current window addresses for waitForNewWindow. */
+export async function windowAddresses(): Promise<Set<string>> {
+  const r = await runCommand("hyprctl", ["clients", "-j"], { timeoutMs: 3000 });
+  try {
+    return new Set(parseJson<Client[]>(r.stdout).map((w) => (w.address || "").toLowerCase()).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
 async function activeAddress(): Promise<string | null> {
   const r = await runCommand("hyprctl", ["activewindow", "-j"], { timeoutMs: 5000 });
   try {

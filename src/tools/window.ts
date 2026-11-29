@@ -125,6 +125,19 @@ async function activeAddress(): Promise<string | null> {
   }
 }
 
+/** Resolve a strict window selector and return its logical geometry. */
+export async function windowRegion(selector: string): Promise<
+  { ok: true; region: { x: number; y: number; width: number; height: number }; title: string } |
+  { ok: false; error: string }
+> {
+  const resolved = await resolveWindowStrict(selector);
+  if (!resolved.ok) return { ok: false, error: resolved.error };
+  const [x, y] = resolved.target.at || [0, 0];
+  const [width, height] = resolved.target.size || [0, 0];
+  if (width <= 0 || height <= 0) return { ok: false, error: `Window ${selector} has no usable geometry` };
+  return { ok: true, region: { x, y, width, height }, title: resolved.target.title || "" };
+}
+
 export async function focusSelector(selector: string): Promise<string | null> {
   const resolved = await resolveWindowStrict(selector);
   if (!resolved.ok) return resolved.error;

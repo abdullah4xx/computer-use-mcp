@@ -22,6 +22,10 @@ export const PERSONA_DATA_FILE = join(CONFIG_DIR, "persona.json");
 export const OUT_DIR = resolve(fileURLToPath(new URL("../out", import.meta.url)));
 export const AB_TEST_FILE = join(OUT_DIR, "ab-test.html");
 export const GOLDEN_HUMANNESS_FILE = join(OUT_DIR, "golden-humanness.json");
+// Phase 10 capture directories stay inside the existing Pictures/Videos roots.
+export const SCREENSHOT_DIR = resolve(process.env.COMPUTER_USE_SCREENSHOT_DIR || join(HOME, "Pictures", "computer-use"));
+export const VIDEO_DIR = resolve(process.env.COMPUTER_USE_VIDEO_DIR || join(HOME, "Videos", "computer-use"));
+export const RECORD_MAX_SECONDS = Math.max(1, Math.min(3600, Number(process.env.COMPUTER_USE_RECORD_MAX_SECONDS || 300)));
 export const TYPING_MODEL_FILE = fileURLToPath(new URL("../data/typing-model.json", import.meta.url));
 /** Human-readable change log: one Markdown file per agent modification. */
 export const EDITAGENT_DIR = join(HOME, "editagent");
@@ -248,6 +252,7 @@ export type AuditEntry = Record<string, unknown>;
 /** Tools that actually change something on the desktop or in files. */
 const MUTATING_TOOLS = new Set([
   "write_file", "append_file", "copy_file", "move_file", "delete_file",
+  "open_path", "make_directory", "trash_file",
   "set_clipboard", "clear_clipboard", "paste_clipboard",
   "type_text", "press_key", "mouse_click", "mouse_scroll", "mouse_drag",
   "open_app", "open_url", "close_window", "kill_window",

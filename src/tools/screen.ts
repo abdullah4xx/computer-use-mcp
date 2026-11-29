@@ -19,7 +19,7 @@ interface Monitor {
   activeWorkspace?: { name?: string; id?: number };
 }
 
-async function monitors(): Promise<Monitor[]> {
+export async function monitors(): Promise<Monitor[]> {
   const r = await runCommand("hyprctl", ["monitors", "-j"]);
   return parseJson<Monitor[]>(r.stdout);
 }
@@ -35,13 +35,14 @@ async function desktopExtent(): Promise<[number, number]> {
   return [maxX - minX, maxY - minY];
 }
 
-async function capture(opts: {
+export async function capture(opts: {
   region?: { x: number; y: number; width: number; height: number };
   format: "png" | "jpeg";
   scale: number;
+  includeCursor?: boolean;
 }): Promise<Buffer> {
   // Include the pointer so agent screenshots show the distinct cursor and its movement.
-  const args = ["-c", "-t", opts.format];
+  const args = opts.includeCursor === false ? ["-t", opts.format] : ["-c", "-t", opts.format];
   if (opts.scale !== 1) args.push("-s", String(opts.scale));
   if (opts.region) {
     args.push("-g", `${opts.region.x},${opts.region.y} ${opts.region.width}x${opts.region.height}`);

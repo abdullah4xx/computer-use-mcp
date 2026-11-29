@@ -344,6 +344,81 @@ interface NavigateResult {
   fallback?: string;
 }
 
+export interface DragRequest {
+  from_x: number;
+  from_y: number;
+  to_x: number;
+  to_y: number;
+  button?: "left" | "middle" | "right";
+  duration_ms?: number;
+  mode?: InputMode;
+  /** Human mode: pause after pressing and before releasing (planDrag). */
+  hold_pause_ms?: number;
+}
+
+/**
+ * Shared drag implementation used by mouse_drag, screenshot_select and every
+ * gesture tool. It always releases the button in a finally block, so a cancelled
+ * gesture can never leave a held virtual button behind.
+ */
+export async function performMouseDrag(request: DragRequest): Promise<{ ok: boolean; error?: string; fallback?: string }> {
+  const { from_x, from_y, to_x, to_y, button = "left", duration_ms = 500 } = request;
+  const useMode = effectiveMode(request.mode);
+  const control = await requireControl();
+  if (!control.ok) return { ok: false, error: control.error };
+  const startBounds = await checkPointerBounds(from_x, from_y);
+  if (startBounds) return { ok: false, error: startBounds };
+  const endBounds = await checkPointerBounds(to_x, to_y);
+  if (endBounds) return { ok: false, error: endBounds };
+  const code = MOUSE_BUTTON[button]! + 271;
+  const extent = await screenExtent();
+
+  if (useMode === "human") {
+    await humanMicroBreak();
+    const start = await checkedTarget(from_x, from_y);
+    if (typeof start === "string") return { ok: false, error: start };
+    const end = await checkedTarget(to_x, to_y);
+    if (typeof end === "string") return { ok: false, error: end };
+    const approach = await humanNavigate(start, extent, 16);
+    if (!approach.ok) return { ok: false, error: approach.error || "move to drag start failed" };
+    let drag: NavigateResult | null = null;
+    try {
+      const down = await virtualPointer([`button ${code} 1`]);
+      if (!down.ok) return { ok: false, error: down.error || "button down failed" };
+      const pause = request.hold_pause_ms ?? 120;
+      if (pause > 0) await sleep(pause);
+      drag = await humanNavigate(end, extent, 16, [code]);
+      if (pause > 0) await sleep(pause);
+      const up = await virtualPointer([`button ${code} 0`]);
+      if (!drag.ok) return { ok: false, error: drag.error || "drag failed", fallback: drag.fallback };
+      if (!up.ok) return { ok: false, error: up.error || "button release failed" };
+      return { ok: true, fallback: drag.fallback };
+    } finally {
+      // A throw or abort must not leave the virtual button held down.
+      if (!drag?.ok) await virtualPointer([`button ${code} 0`]).catch(() => {});
+    }
+  }
+
+  const moved = await moveCursor(from_x, from_y, { smooth: true });
+  if (moved.error) return { ok: false, error: moved.error };
+  const path = movementLines(
+    await pointerCoords(from_x, from_y),
+    await pointerCoords(to_x, to_y),
+    20,
+    duration_ms,
+    extent
+  );
+  try {
+    const down = await virtualPointer([`button ${code} 1`, ...path]);
+    if (!down.ok) return { ok: false, error: down.error || "drag failed" };
+    const up = await virtualPointer([`button ${code} 0`]);
+    if (!up.ok) return { ok: false, error: up.error || "button release failed" };
+    return { ok: true };
+  } finally {
+    await virtualPointer([`button ${code} 0`]).catch(() => {});
+  }
+}
+
 /** Human navigation with small-target approach and automatic agent fallback. */
 async function humanNavigate(
   target: [number, number],
@@ -686,52 +761,16 @@ export function registerInputTools(server: McpServer): void {
       annotations: { destructiveHint: false, openWorldHint: true },
     },
     async ({ from_x, from_y, to_x, to_y, button, duration_ms, mode }) => {
-      const useMode = effectiveMode(mode);
-      const control = await requireControl();
-      if (!control.ok) return fail(control.error);
-      const startBounds = await checkPointerBounds(from_x, from_y);
-      if (startBounds) return fail(startBounds);
-      const endBounds = await checkPointerBounds(to_x, to_y);
-      if (endBounds) return fail(endBounds);
-      const code = MOUSE_BUTTON[button]! + 271;
-      const extent = await screenExtent();
-
-      if (useMode === "human") {
-        await humanMicroBreak();
-        const start = await checkedTarget(from_x, from_y);
-        if (typeof start === "string") return fail(start);
-        const end = await checkedTarget(to_x, to_y);
-        if (typeof end === "string") return fail(end);
-        const approach = await humanNavigate(start, extent, 16);
-        if (!approach.ok) return fail(approach.error || "move to drag start failed");
-        const down = await virtualPointer([`button ${code} 1`]);
-        if (!down.ok) return fail(down.error || "button down failed");
-        const drag = await humanNavigate(end, extent, 16, [code]);
-        const up = await virtualPointer([`button ${code} 0`]);
-        const ok = drag.ok && up.ok;
-        await audit("mouse_drag", {
-          from_x, from_y, to_x, to_y, button, mode: useMode, fallback: drag.fallback,
-        }, ok);
-        if (!ok) return fail(drag.error || up.error || "drag failed");
-        return textResult(
-          `Dragged ${button} button from ${from_x},${from_y} to ${to_x},${to_y} with a human-like path.` +
-          (drag.fallback ? ` (${drag.fallback})` : "")
-        );
-      }
-
-      const moved = await moveCursor(from_x, from_y, { smooth: true });
-      if (moved.error) return fail(moved.error);
-      const path = movementLines(
-        await pointerCoords(from_x, from_y),
-        await pointerCoords(to_x, to_y),
-        20,
-        duration_ms,
-        extent
+      const result = await performMouseDrag({ from_x, from_y, to_x, to_y, button, duration_ms, mode });
+      await audit("mouse_drag", {
+        from_x, from_y, to_x, to_y, button, mode: effectiveMode(mode), fallback: result.fallback,
+      }, result.ok);
+      if (!result.ok) return fail(result.error || "drag failed");
+      return textResult(
+        `Dragged ${button} button from ${from_x},${from_y} to ${to_x},${to_y}` +
+        (effectiveMode(mode) === "human" ? " with a human-like path." : ".") +
+        (result.fallback ? ` (${result.fallback})` : "")
       );
-      const r = await virtualPointer([`button ${code} 1`, ...path, `button ${code} 0`]);
-      await audit("mouse_drag", { from_x, from_y, to_x, to_y, button, mode: useMode }, r.ok);
-      if (!r.ok) return fail(r.error || "drag failed");
-      return textResult(`Dragged ${button} button from ${from_x},${from_y} to ${to_x},${to_y}.`);
     }
   );
 

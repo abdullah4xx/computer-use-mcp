@@ -22,7 +22,8 @@
     "build:corpus": "tsx scripts/build-motion-corpus.ts",
     "build:typing": "tsx scripts/build-typing-model.ts",
     "record:typing:timing": "tsx scripts/record-typing-timing.ts",
-    "ab:test": "tsx scripts/ab-test.ts"
+    "ab:test": "tsx scripts/ab-test.ts",
+    "test:capture": "tsx scripts/capture-files-test.ts"
   },
   "engines": {
     "node": ">=20.3"

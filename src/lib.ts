@@ -103,10 +103,18 @@ export function screenTextResult(text: string) {
 }
 
 export function imageResult(base64: string, mimeType: string, note: string) {
+  return imagesResult(note, [{ data: base64, mimeType }]);
+}
+
+export function imagesResult(note: string, images: Array<{ data: string; mimeType: string }>) {
   return {
     content: [
       { type: "text" as const, text: note },
-      { type: "image" as const, data: base64, mimeType },
+      ...images.map((image) => ({
+        type: "image" as const,
+        data: image.data,
+        mimeType: image.mimeType,
+      })),
     ],
   };
 }

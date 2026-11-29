@@ -7,6 +7,7 @@ import { restoreAgentCursor } from "./cursor.js";
 import { SERVER_INSTRUCTIONS } from "./guide.js";
 import { rememberSessionStartLayout } from "./session.js";
 import { fail } from "./lib.js";
+import { registerCaptureTools } from "./tools/capture.js";
 import { registerClipboardTools } from "./tools/clipboard.js";
 import { registerFileTools } from "./tools/files.js";
 import { registerInputTools } from "./tools/input.js";
@@ -37,6 +38,7 @@ function createServer(): McpServer {
 
   registerInputTools(server);
   registerScreenTools(server);
+  registerCaptureTools(server);
   registerWindowTools(server);
   registerClipboardTools(server);
   registerMediaTools(server);

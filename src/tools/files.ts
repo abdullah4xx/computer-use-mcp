@@ -1,9 +1,14 @@
 import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { ALLOWED_ROOTS, audit, pathAllowed } from "../config.js";
-import { fail, markdownTable, textResult, truncate } from "../lib.js";
+import { ALLOWED_ROOTS, audit, checkShell, pathAllowed } from "../config.js";
+import { requireControl } from "../cursor.js";
+import { dependencyMissing, hasCommand } from "../deps.js";
+import { fail, markdownTable, runCommand, spawnDetached, textResult, truncate } from "../lib.js";
+import { trackApp, waitForNewWindow, windowAddresses } from "../session.js";
+import { safeMove, verifyTransferItem, type SourceExpectation, type TransferCheck } from "../transfer.js";
 
 async function sizeOf(path: string): Promise<string> {
   try {
@@ -191,6 +196,207 @@ export function registerFileTools(server: McpServer): void {
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
       }
+    }
+  );
+
+  server.registerTool(
+    "open_path",
+    {
+      title: "Open a file or folder",
+      description:
+        "Open a path with xdg-open or a chosen app. reveal:true asks the file manager to select the file. " +
+        "Example: open_path({path: '~/Downloads/report.pdf', reveal: true}).",
+      inputSchema: z.strictObject({
+        path: z.string().min(1).describe("File or directory inside an allowed root"),
+        app: z.string().min(1).max(200).optional().describe("Optional executable instead of xdg-open"),
+        reveal: z.boolean().default(false).describe("Open the parent folder and select the file"),
+        wait: z.boolean().default(true).describe("Wait briefly for a new window"),
+      }),
+      annotations: { destructiveHint: false, openWorldHint: true },
+    },
+    async ({ path, app, reveal, wait }) => {
+      const started = Date.now();
+      const checked = pathAllowed(path);
+      if (!checked.ok) return fail(checked.reason);
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
+      if (app) {
+        const allow = checkShell(app);
+        if (allow) return fail(allow);
+      }
+      try {
+        const s = await stat(checked.path);
+        const isDirectory = s.isDirectory();
+        const before = wait ? await windowAddresses() : new Set<string>();
+        let pid = -1;
+        let method = "xdg-open";
+        if (reveal && await hasCommand("gdbus")) {
+          const uri = pathToFileURL(checked.path).href;
+          const r = await runCommand("gdbus", [
+            "call", "--session",
+            "--dest", "org.freedesktop.FileManager1",
+            "--object-path", "/org/freedesktop/FileManager1",
+            "--method", "org.freedesktop.FileManager1.ShowItems",
+            `[${JSON.stringify(uri)}]`, "",
+          ], { timeoutMs: 8000 });
+          if (r.code === 0) method = "file-manager-reveal";
+          else {
+            pid = spawnDetached("xdg-open", [isDirectory ? checked.path : dirname(checked.path)]);
+            trackApp(pid, "xdg-open");
+            method = "xdg-open-parent";
+          }
+        } else {
+          const exe = app || "xdg-open";
+          pid = spawnDetached(exe, [checked.path]);
+          trackApp(pid, exe);
+          method = app ? `app:${app}` : "xdg-open";
+        }
+        const newWindow = wait ? await waitForNewWindow(before, 5000) : null;
+        await audit("open_path", {
+          path: checked.path, app: app || null, reveal, wait, method, pid, new_window: newWindow,
+          duration_ms: Date.now() - started,
+        });
+        return textResult(
+          `Opened ${checked.path} via ${method}${pid > 0 ? ` (PID ${pid})` : ""}.` +
+          (wait ? ` New window: ${newWindow || "none detected"}.` : "")
+        );
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+    }
+  );
+
+  server.registerTool(
+    "move_file",
+    {
+      title: "Move a file or directory",
+      description:
+        "Copy first, verify the size, then remove the source. Both paths must be inside allowed roots. " +
+        "Example: move_file({source: '~/Downloads/a.txt', destination: '~/Documents/a.txt'}).",
+      inputSchema: z.strictObject({
+        source: z.string().min(1).describe("Source path inside an allowed root"),
+        destination: z.string().min(1).describe("Destination path inside an allowed root"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+      }),
+      annotations: { destructiveHint: true },
+    },
+    async ({ source, destination, confirm_token: _confirmToken }) => {
+      const started = Date.now();
+      const src = pathAllowed(source);
+      const dst = pathAllowed(destination);
+      if (!src.ok) return fail(src.reason);
+      if (!dst.ok) return fail(dst.reason);
+      if (src.path === dst.path) return fail("Source and destination are the same path.");
+      const moved = await safeMove(src.path, dst.path, 5000);
+      await audit("move_file", {
+        source: src.path, destination: dst.path, verified: moved.ok,
+        duration_ms: Date.now() - started,
+      }, moved.ok);
+      if (!moved.ok) return fail(`Move verification failed; source kept. ${moved.reason || ""}`.trim());
+      return textResult(`Moved ${src.path} to ${dst.path} after size verification.`);
+    }
+  );
+
+  server.registerTool(
+    "make_directory",
+    {
+      title: "Create a directory",
+      description: "Create a directory (and missing parents) inside an allowed root.",
+      inputSchema: z.strictObject({
+        path: z.string().min(1).describe("Directory path inside an allowed root"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+      }),
+      annotations: { destructiveHint: false },
+    },
+    async ({ path, confirm_token: _confirmToken }) => {
+      const started = Date.now();
+      const checked = pathAllowed(path);
+      if (!checked.ok) return fail(checked.reason);
+      try {
+        await mkdir(checked.path, { recursive: true });
+        await audit("make_directory", { path: checked.path, duration_ms: Date.now() - started });
+        return textResult(`Directory ready: ${checked.path}`);
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+    }
+  );
+
+  server.registerTool(
+    "trash_file",
+    {
+      title: "Move a file to the trash",
+      description: "Use gio trash so the item can be restored. Item stays inside the allowed roots.",
+      inputSchema: z.strictObject({
+        path: z.string().min(1).describe("Path inside an allowed root"),
+        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+      }),
+      annotations: { destructiveHint: true },
+    },
+    async ({ path, confirm_token: _confirmToken }) => {
+      const started = Date.now();
+      const checked = pathAllowed(path);
+      if (!checked.ok) return fail(checked.reason);
+      if (ALLOWED_ROOTS.some((root) => checked.path === root)) {
+        return fail(`Refusing to trash an allowed root itself: ${checked.path}`);
+      }
+      if (!await hasCommand("gio")) return fail(dependencyMissing("gio"));
+      try {
+        const r = await runCommand("gio", ["trash", checked.path], { timeoutMs: 10_000 });
+        await audit("trash_file", { path: checked.path, code: r.code, duration_ms: Date.now() - started }, r.code === 0);
+        if (r.code !== 0) return fail(`gio trash failed: ${r.stderr.trim() || r.stdout.trim() || r.code}`);
+        return textResult(`Moved ${checked.path} to the trash (restorable).`);
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+    }
+  );
+
+  server.registerTool(
+    "verify_transfer",
+    {
+      title: "Verify copied or moved files",
+      description:
+        "Wait for destination size to settle, then compare existence, size or sha256. " +
+        "Example: verify_transfer({sources:['~/Downloads/a.txt'], dest_dir:'~/Documents'}).",
+      inputSchema: z.strictObject({
+        sources: z.array(z.string().min(1)).min(1).max(100).describe("Original source paths"),
+        dest_dir: z.string().min(1).describe("Destination directory inside an allowed root"),
+        check: z.enum(["exists", "size", "sha256"]).default("size").describe("Verification level"),
+        expect_source: z.enum(["kept", "removed", "any"]).default("any").describe("Expected source state"),
+        timeout_ms: z.number().int().min(100).max(60_000).default(15_000).describe("Maximum settle wait"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ sources, dest_dir, check, expect_source, timeout_ms }) => {
+      const started = Date.now();
+      const dest = pathAllowed(dest_dir);
+      if (!dest.ok) return fail(dest.reason);
+      const checkedSources: string[] = [];
+      for (const source of sources) {
+        const item = pathAllowed(source);
+        if (!item.ok) return fail(item.reason);
+        checkedSources.push(item.path);
+      }
+      const destStat = await stat(dest.path).catch(() => null);
+      if (!destStat?.isDirectory()) return fail(`Not a directory: ${dest.path}`);
+      const rows = await Promise.all(checkedSources.map((source) =>
+        verifyTransferItem(
+          source, dest.path, check as TransferCheck, expect_source as SourceExpectation, timeout_ms
+        )
+      ));
+      await audit("verify_transfer", {
+        sources: checkedSources, dest_dir: dest.path, check, expect_source, timeout_ms,
+        duration_ms: Date.now() - started,
+      }, rows.every((row) => row.match));
+      const table = markdownTable(
+        ["File", "Exists", "Size/Entries", "Source", "Match", "Reason"],
+        rows.map((row) => [
+          row.file, row.exists ? "yes" : "no", row.size === null ? "?" : String(row.size),
+          row.source, row.match ? "PASS" : "FAIL", row.reason || "",
+        ])
+      );
+      return textResult(`${rows.every((row) => row.match) ? "TRANSFER VERIFIED" : "TRANSFER CHECK FAILED"}\n\n${table}`);
     }
   );
 }
