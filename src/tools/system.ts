@@ -7,7 +7,7 @@ import { resetPermission } from "../activity.js";
 import { requireControl, restoreAgentCursor } from "../cursor.js";
 import { stopRecording } from "../recorder.js";
 import { finishAgentSession, sessionStartLayout, trackApp } from "../session.js";
-import { fail, markdownTable, runCommand, spawnDetached, textResult, truncate } from "../lib.js";
+import { fail, markdownTable, parseJson, runCommand, screenTextResult, spawnDetached, textResult, truncate } from "../lib.js";
 
 const APP_ALIASES: Record<string, string> = {
   terminal: "kitty", term: "kitty", kitty: "kitty",
@@ -27,6 +27,57 @@ export async function notifyDesktop(title: string, message: string): Promise<boo
     "computer-use-mcp", "0", "", title, message, "[]", hints, "4000",
   ], { timeoutMs: 8000 });
   return r.code === 0;
+}
+
+interface ClientWindow {
+  address?: string;
+  class?: string;
+  title?: string;
+  pid?: number;
+  focused?: boolean;
+  workspace?: string | number;
+}
+
+interface RunningApp {
+  className: string;
+  windowCount: number;
+  focused: boolean;
+  pid: number | null;
+  workspace: string;
+  titles: string[];
+}
+
+async function listRunningApps(): Promise<{ apps: RunningApp[]; totalWindows: number }> {
+  const r = await runCommand("hyprctl", ["clients", "-j"]);
+  if (r.code !== 0) {
+    throw new Error(`hyprctl clients failed (exit ${r.code}): ${r.stderr.trim() || r.stdout.trim()}`);
+  }
+  const windows = parseJson<ClientWindow[]>(r.stdout);
+  const groups = new Map<string, ClientWindow[]>();
+  for (const window of windows) {
+    const key = (window.class || "unknown").toLowerCase();
+    const bucket = groups.get(key) ?? [];
+    bucket.push(window);
+    groups.set(key, bucket);
+  }
+  const apps: RunningApp[] = [];
+  for (const [className, bucket] of groups) {
+    const focusedWindow = bucket.find((w) => w.focused);
+    const pid: number | null =
+      typeof focusedWindow?.pid === "number" ? focusedWindow.pid : typeof bucket[0]?.pid === "number" ? bucket[0].pid : null;
+    const workspace = focusedWindow?.workspace !== undefined ? String(focusedWindow.workspace) : String(bucket[0]?.workspace ?? "");
+    const titles = [...new Set(bucket.map((w) => w.title || "").filter(Boolean))].slice(0, 3);
+    apps.push({
+      className,
+      windowCount: bucket.length,
+      focused: Boolean(focusedWindow),
+      pid,
+      workspace,
+      titles,
+    });
+  }
+  apps.sort((a, b) => b.windowCount - a.windowCount);
+  return { apps, totalWindows: windows.length };
 }
 
 export function registerSystemTools(server: McpServer): void {
@@ -121,6 +172,39 @@ export function registerSystemTools(server: McpServer): void {
       if (r.code !== 0) return fail(`exit ${r.code}\nstdout: ${out}\nstderr: ${err}`);
       return textResult(`exit 0\nstdout:\n${out || "(empty)"}${err ? `\nstderr:\n${err}` : ""}`);
     }
+  );
+
+  server.registerTool(
+    "list_apps",
+    {
+      title: "List running applications",
+      description:
+        "WHAT: list running desktop applications with window counts, focus and workspace. WHEN: before open_app to " +
+        "choose what to launch. RETURNS: one row per window class with window count, focused flag, pid, workspace " +
+        "and recent titles. NEXT: call open_app with the class you want, then take_screenshot to confirm the launch. " +
+        "Example: list_apps({}).",
+      inputSchema: z.strictObject({
+        response_format: z.enum(["markdown", "json"]).default("markdown").describe("Output format"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ response_format }) => {
+      const { apps, totalWindows } = await listRunningApps();
+      await audit("list_apps", { apps: apps.length, totalWindows });
+      if (response_format === "json") {
+        return screenTextResult(JSON.stringify({ total_windows: totalWindows, apps }, null, 2));
+      }
+      const rows = apps.map((app) => [
+        app.className,
+        String(app.windowCount),
+        app.focused ? "yes" : "no",
+        app.pid === null ? "" : String(app.pid),
+        app.workspace,
+        app.titles.join(", "),
+      ]);
+      const body = markdownTable(["Class", "Windows", "Focused", "PID", "Workspace", "Titles"], rows);
+      return screenTextResult(truncate(body));
+    },
   );
 
   server.registerTool(
