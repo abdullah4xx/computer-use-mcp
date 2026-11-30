@@ -9,14 +9,15 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { captureFilename } from "../capture.js";
 import { audit, pathAllowed, SCREENSHOT_DIR, type InputMode } from "../config.js";
-import { currentCursorPosition, moveCursor, screenExtent } from "../cursor.js";
+import { currentCursorPosition, moveCursor, requireControl, screenExtent } from "../cursor.js";
 import {
-  fail, imagesResult, sleep, textResult, UNTRUSTED_SCREEN_NOTE,
+  fail, imagesResult, isUserActive, sleep, textResult, UNTRUSTED_SCREEN_NOTE, USER_ACTIVE_MESSAGE,
 } from "../lib.js";
 import {
-  normalizeAction, OPERATOR_ACTIONS, operatorResult, orderActions, resizeCoordinates,
+  normalizeAction, OPERATOR_ACTIONS, operatorResult, orderActions, resizeCoordinates, screenshotHash,
   verifyFrames, type OperatorActionName, type OperatorResult,
 } from "../operator-actions.js";
+import { dependencyMissingAny, firstAvailable } from "../deps.js";
 import { capture } from "./screen.js";
 import {
   performMouseButton, performMouseClick, performMouseDrag, performMouseScroll,
@@ -70,20 +71,30 @@ const SCHEMA = z.strictObject({
     .describe("Wait this long after the action before the verification capture"),
   save_path: z.string().min(1).max(1000).optional()
     .describe("Optional path for the screenshot returned by action:'screenshot'"),
+  seconds: z.number().int().min(0).max(3600).default(1)
+    .describe("Seconds to wait for (action:'wait')"),
   mode: MODE,
 });
 
 type Args = z.infer<typeof SCHEMA>;
 
 function userActive(error?: string): boolean {
-  return /user is active|action skipped/i.test(error || "");
+  return isUserActive(error);
+}
+
+/** Honest "no input was sent" result, including the unified retry-later answer. */
+function skipped(action: string, error?: string): OperatorResult {
+  return operatorResult(action, "No input was sent.", { error: error || USER_ACTIVE_MESSAGE });
 }
 
 function retryLater(error?: string): OperatorResult {
-  return operatorResult("operator", "No input was sent.", {
-    error: error || "User is active; action skipped. Retry when the user is idle.",
-  });
+  return skipped("operator", error);
 }
+
+/** Operator actions that send input or change focus; screenshot and wait stay side-effect free. */
+const CONTROL_ACTIONS: ReadonlySet<OperatorActionName> = new Set(
+  OPERATOR_ACTIONS.filter((name) => name !== "screenshot" && name !== "wait")
+);
 
 /** Focus the intended window; 'activewindow' is verified without refocusing. */
 async function bindWindow(selector: string): Promise<string | null> {
@@ -163,10 +174,20 @@ type DispatchResult = OperatorResult & { image?: Buffer };
 
 async function dispatch(action: OperatorActionName, args: Args): Promise<DispatchResult> {
   const mode = args.mode;
-  const focusError = await bindWindow(args.window);
-  if (focusError) return operatorResult(action, "No input was sent.", { error: focusError });
+  if (CONTROL_ACTIONS.has(action)) {
+    // The idle guard runs before any focus change, so a strict window selector
+    // cannot slip past the user-activity gate either.
+    const control = await requireControl();
+    if (!control.ok) return skipped(action, control.error);
+    const focusError = await bindWindow(args.window);
+    if (focusError) return skipped(action, focusError);
+  }
 
   if (action === "screenshot") {
+    const backend = await firstAvailable(["grim", "import"]);
+    if (!backend) {
+      return operatorResult(action, "Screenshot not returned.", { error: dependencyMissingAny(["grim", "import"], "screenshot") });
+    }
     const frame = await captureFrame(args.include_cursor);
     const saved = args.save_path ? await saveScreenshot(frame, args.save_path) : null;
     if (saved) return operatorResult(action, "Screenshot not returned.", { error: saved });
@@ -177,6 +198,12 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
       ),
       image: frame,
     };
+  }
+
+  if (action === "wait") {
+    const seconds = Math.max(0, Math.min(3600, Math.round(args.seconds ?? 1)));
+    await sleep(seconds * 1000);
+    return operatorResult(action, `Waited ${seconds} second(s).`, {});
   }
 
   if (action === "type" || action === "press" || action === "hotkey") {
@@ -201,7 +228,10 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
     });
   }
 
-  if (action === "mouse_move" || action === "click" || action === "double_click" || action === "right_click" || action === "mouse_down") {
+  if (
+    action === "mouse_move" || action === "click" || action === "double_click" ||
+    action === "right_click" || action === "middle_click" || action === "mouse_down"
+  ) {
     const point = await resolvePoint(args.point, args.x, args.y, args);
     if (!point.ok) return operatorResult(action, "No input was sent.", { error: point.error });
     if (action === "mouse_move") {
@@ -219,14 +249,14 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
       });
     }
     const r = await performMouseClick({
-      button: action === "right_click" ? "right" : args.button,
+      button: action === "right_click" ? "right" : action === "middle_click" ? "middle" : args.button,
       x: point.x, y: point.y, count: action === "double_click" ? 2 : args.count,
-      choices: args.choices, mode,
+      choices: args.choices, mode, hold_ms: args.hold_ms,
     });
     if (userActive(r.error)) return retryLater(r.error);
     return operatorResult(
       action,
-      `${action === "double_click" ? "Double" : action === "right_click" ? "Right" : "Left"} click sent at ${point.x},${point.y}.`,
+      `${action === "double_click" ? "Double" : action === "right_click" ? "Right" : action === "middle_click" ? "Middle" : "Left"} click sent at ${point.x},${point.y}.`,
       { error: r.error }
     );
   }
@@ -239,6 +269,11 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
   if (action === "drag") {
     const from = await resolvePoint(args.point, args.x, args.y, args);
     if (!from.ok) return operatorResult(action, "No input was sent.", { error: from.error });
+    if (args.end_point === undefined && args.x2 === undefined && args.y2 === undefined) {
+      return operatorResult(action, "No input was sent.", {
+        error: "Drag requires an explicit end point (end_point or x2/y2).",
+      });
+    }
     const to = await resolvePoint(args.end_point, args.x2, args.y2, args);
     if (!to.ok) return operatorResult(action, "No input was sent.", { error: to.error });
     const r = await performMouseDrag({
@@ -275,9 +310,11 @@ async function execute(args: Args): Promise<DispatchResult> {
     });
   }
   let before: Buffer | undefined;
-  if (args.verify && action !== "screenshot") {
+  let hashBefore = "";
+  if (args.verify && action !== "screenshot" && action !== "wait") {
     try {
       before = await captureFrame(args.include_cursor);
+      hashBefore = screenshotHash(before);
     } catch (e) {
       return operatorResult(action, "No input was sent.", {
         error: `Verification capture failed: ${e instanceof Error ? e.message : String(e)}`,
@@ -285,7 +322,7 @@ async function execute(args: Args): Promise<DispatchResult> {
     }
   }
   const result = await dispatch(action, args);
-  if (before && result.success) {
+  if (before && result.success && action !== "wait") {
     await sleep(args.verify_delay_ms);
     try {
       const after = await captureFrame(args.include_cursor);
@@ -294,9 +331,11 @@ async function execute(args: Args): Promise<DispatchResult> {
         result.effect += "; no_visible_change";
       }
     } catch (e) {
-      result.verification = {
-        hashBefore: "", hashAfter: "", visibleChange: false, reason: "no_visible_change",
-      };
+      const message = `Verification capture failed: ${e instanceof Error ? e.message : String(e)}`;
+      // A failed post-action capture must never be reported as "no visible change".
+      result.verification = { hashBefore, hashAfter: "", visibleChange: false, reason: "capture_failed" };
+      result.success = false;
+      result.error = message;
       result.effect += "; verification capture failed";
     }
   }
@@ -324,7 +363,8 @@ export function registerOperatorTools(server: McpServer): void {
       title: "Run a normalized operator action",
       description:
         "Dispatch one UI-TARS-style action through the existing guarded input engines. " +
-        "Supports mouse_move, click, double_click, right_click, mouse_down/up, drag, scroll, type, press, hotkey and screenshot. " +
+        "Supports mouse_move, click, double_click, right_click, middle_click, mouse_down/up, drag, scroll, " +
+        "type, press, hotkey, screenshot and wait. " +
         "Set normalized:true for 0..1000 coordinates and verify:true for honest before/after frame hashing. " +
         "Example: operator_action({action:'click', point:[500,500], normalized:true, window:'activewindow'}).",
       inputSchema: SCHEMA,
@@ -335,7 +375,7 @@ export function registerOperatorTools(server: McpServer): void {
       await audit("operator_action", {
         action: args.action, window: args.window, normalized: args.normalized,
         verify: args.verify, include_cursor: args.include_cursor,
-        path_model: args.path_model, mode: args.mode,
+        path_model: args.path_model, mode: args.mode, seconds: args.seconds,
       }, result.success);
       if (result.image) {
         return imagesResult(render(result), [{ data: result.image.toString("base64"), mimeType: "image/png" }]);

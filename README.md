@@ -100,14 +100,24 @@ same capture. Text read from menus and selections is untrusted screen data.
 strict window selector, and returns `{success, effect, error, verification}`.
 Set `normalized:true` for model output on a 0..1000 grid (or 0..1 ratios);
 `verify:true` hashes frames before and after and reports `no_visible_change`
-instead of claiming a visual effect that did not happen.
+instead of claiming a visual effect that did not happen. When the after-action
+capture itself fails the result reports `reason:"capture_failed"` and
+`success:false` instead of guessing.
 
 ```js
 operator_actions({})
 operator_action({action: "left_click", point: [500, 500], normalized: true, window: "activewindow"})
+operator_action({action: "middle_click", point: [500, 500], normalized: true, window: "activewindow"})
 operator_action({action: "type", text: "مرحبا", window: "class:gedit"})
 operator_action({action: "mouse_move", x: 300, y: 420, path_model: "curved", verify: true, include_cursor: true})
+operator_action({action: "wait", seconds: 1})
 ```
+
+`operator_action` also accepts `hold_ms` for button/key holds, and drags require
+an explicit end point (`end_point` or `x2/y2`); a drag without a destination is
+refused. The canonical registry now covers `mouse_move, click, double_click,
+right_click, middle_click, mouse_down, mouse_up, drag, scroll, type, press,
+hotkey, screenshot, wait`.
 
 `COMPUTER_USE_PATH_MODEL=curved` selects the deterministic Bezier path globally;
 `path_model` overrides it per mouse action. Origin and modification notes are in

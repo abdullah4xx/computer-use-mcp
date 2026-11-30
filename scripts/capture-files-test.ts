@@ -247,9 +247,14 @@ try {
   assert.equal(normalizeAction("left_click"), "click");
   assert.equal(normalizeAction("Key Combination"), "hotkey");
   assert.equal(normalizeAction("unknown"), null);
-  assert.equal(OPERATOR_ACTIONS.length, 12);
+  assert.equal(OPERATOR_ACTIONS.length, 14);
+  assert.equal(normalizeAction("middle_click"), "middle_click");
+  assert.equal(normalizeAction("middleclick"), "middle_click");
+  assert.equal(normalizeAction("wait"), "wait");
   assert.deepEqual(orderActions(["type", "mouse_move"]).ok ? orderActions(["type", "mouse_move"]).actions : [],
     ["mouse_move", "type"]);
+  assert.deepEqual(orderActions(["wait", "type"]).ok ? orderActions(["wait", "type"]).actions : [],
+    ["type", "wait"]);
   assert.deepEqual(resizeCoordinates([500, 500], { width: 1000, height: 800 }), {
     ok: true, point: { x: 500, y: 400 }, source: "normalized-1000",
   });
@@ -266,6 +271,8 @@ try {
   assert.equal(verifyFrames(sameFrame, changedFrame).visibleChange, true);
   assert.deepEqual(operatorResult("click", "done"), { success: true, action: "click", effect: "done" });
   assert.equal(operatorResult("click", "none", { error: "blocked" }).success, false);
+  assert.deepEqual(operatorResult("wait", "paused"), { success: true, action: "wait", effect: "paused" });
+  assert.equal(operatorResult("wait", "paused", { error: "No input was sent." }).success, false);
 
   // Optional curved trajectory: endpoints are exact and the plan is deterministic.
   const curvedArgs = {

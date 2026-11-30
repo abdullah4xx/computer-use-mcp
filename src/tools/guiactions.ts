@@ -16,7 +16,7 @@ import {
   type Point, type ResizeEdge,
 } from "../gui-actions.js";
 import {
-  fail, runRaw, screenTextResult, sleep, textResult, truncate,
+  fail, isUserActive, runRaw, screenTextResult, sleep, textResult, truncate, USER_ACTIVE_MESSAGE,
 } from "../lib.js";
 import { startRecording, stopRecording } from "../recorder.js";
 import { recorderArgs, type RecorderBackend } from "../recording.js";
@@ -49,11 +49,11 @@ const POINT = z.strictObject({
 });
 
 function userActive(error?: string): boolean {
-  return /user is active|action skipped/i.test(error || "");
+  return isUserActive(error);
 }
 
 function retryLater() {
-  return fail("User is active; action skipped. No input was sent. Retry when the user is idle.");
+  return fail(USER_ACTIVE_MESSAGE);
 }
 
 async function pointOf(target: TargetArgs): Promise<

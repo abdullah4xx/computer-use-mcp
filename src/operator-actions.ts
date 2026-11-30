@@ -13,8 +13,8 @@ import { createHash } from "node:crypto";
 
 /** Canonical operator actions, in the order UI-TARS applies a bounded batch. */
 export const OPERATOR_ACTIONS = [
-  "mouse_move", "click", "double_click", "right_click", "mouse_down",
-  "mouse_up", "drag", "scroll", "type", "press", "hotkey", "screenshot",
+  "mouse_move", "click", "double_click", "right_click", "middle_click", "mouse_down",
+  "mouse_up", "drag", "scroll", "type", "press", "hotkey", "screenshot", "wait",
 ] as const;
 
 export type OperatorActionName = (typeof OPERATOR_ACTIONS)[number];
@@ -24,6 +24,7 @@ const ALIASES: Record<string, OperatorActionName> = {
   left_click: "click", leftclick: "click", single_click: "click", tap: "click",
   doubleclick: "double_click", double: "double_click",
   rightclick: "right_click", context_click: "right_click", contextclick: "right_click",
+  middleclick: "middle_click", middlebutton: "middle_click",
   down: "mouse_down", mousedown: "mouse_down", press_mouse: "mouse_down",
   up: "mouse_up", mouseup: "mouse_up", release_mouse: "mouse_up",
   mousedrag: "drag", drag_to: "drag",
@@ -143,7 +144,7 @@ export interface OperatorVerification {
   hashBefore: string;
   hashAfter: string;
   visibleChange: boolean;
-  reason?: "no_visible_change";
+  reason?: "no_visible_change" | "capture_failed";
 }
 
 export interface OperatorResult {

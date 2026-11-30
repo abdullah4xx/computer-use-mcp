@@ -44,7 +44,7 @@ import {
   virtualPointer,
   xtest,
 } from "../cursor.js";
-import { fail, sleep, textResult } from "../lib.js";
+import { fail, retryLaterError, sleep, textResult } from "../lib.js";
 
 const MODS = new Set(["ctrl", "control", "shift", "alt", "super", "meta", "mod"]);
 
@@ -923,7 +923,7 @@ export function registerInputTools(server: McpServer): void {
     async ({ x, y, smooth, duration_ms, steps, mode }) => {
       const result = await moveCursor(x, y, { smooth, durationMs: duration_ms, steps, mode });
       await audit("mouse_move", { x, y, smooth, duration_ms, mode: effectiveMode(mode) }, !result.error);
-      if (result.error) return fail(result.error);
+      if (result.error) return fail(retryLaterError(result.error));
       return textResult(`Moved cursor ${result.from.join(",")} → ${result.to.join(",")} in ${result.steps} step(s).`);
     }
   );
@@ -952,7 +952,7 @@ export function registerInputTools(server: McpServer): void {
     },
     async (args) => {
       const result = await performMouseClick(args);
-      if (!result.ok) return fail(result.error || "click failed");
+      if (!result.ok) return fail(retryLaterError(result.error));
       const mode = effectiveMode(args.mode);
       return textResult(
         `${args.count ?? 1} × ${args.button ?? "left"} click sent ` +
@@ -981,7 +981,7 @@ export function registerInputTools(server: McpServer): void {
     },
     async ({ direction, amount, x, y, mode }) => {
       const result = await performMouseScroll({ direction, amount, x, y, mode });
-      if (!result.ok) return fail(result.error || "scroll failed");
+      if (!result.ok) return fail(retryLaterError(result.error));
       return textResult(
         `Scrolled ${direction} ${amount} step(s)` +
         (effectiveMode(mode) === "human" ? " with human-like pauses." : ".")
@@ -1012,7 +1012,7 @@ export function registerInputTools(server: McpServer): void {
       await audit("mouse_drag", {
         from_x, from_y, to_x, to_y, button, mode: effectiveMode(mode), fallback: result.fallback,
       }, result.ok);
-      if (!result.ok) return fail(result.error || "drag failed");
+      if (!result.ok) return fail(retryLaterError(result.error));
       return textResult(
         `Dragged ${button} button from ${from_x},${from_y} to ${to_x},${to_y}` +
         (effectiveMode(mode) === "human" ? " with a human-like path." : ".") +
@@ -1058,7 +1058,7 @@ export function registerInputTools(server: McpServer): void {
         keys, hold_ms, window, mode: effectiveMode(mode), choices, context,
         decision_ms: result.decision_ms,
       }, result.ok);
-      if (!result.ok) return fail(result.error || "key send failed");
+      if (!result.ok) return fail(retryLaterError(result.error));
       return textResult(`Sent ${result.combo || "key"} to the focused window.`);
     }
   );
@@ -1091,7 +1091,7 @@ export function registerInputTools(server: McpServer): void {
       const result = await performTypeText({
         text, chunk_size, paste_modifiers, how, humanize_errors, mode,
       });
-      if (!result.ok) return result.error ? fail(result.error) : fail("typing failed");
+      if (!result.ok) return fail(retryLaterError(result.error));
       if (result.mode === "human") {
         return textResult(`Typed ${text.length} character(s) with human-like timing.`);
       }
@@ -1145,7 +1145,7 @@ export function registerInputTools(server: McpServer): void {
     },
     async () => {
       const control = await requireControl();
-      if (!control.ok) return fail(control.error);
+      if (!control.ok) return fail(retryLaterError(control.error));
       await audit("flash_cursor", {});
       return textResult("Agent cursor activated; it will revert to the user cursor after the idle timeout.");
     }

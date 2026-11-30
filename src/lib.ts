@@ -123,6 +123,20 @@ export function fail(message: string) {
   return { isError: true as const, content: [{ type: "text" as const, text: message }] };
 }
 
+/** Unified reply for every guarded call that had to skip while the user was active. */
+export const USER_ACTIVE_MESSAGE = "User is active; action skipped. No input was sent. Retry when the user is idle.";
+
+/** True when a guard error means "the user is using the desktop now; do not retry". */
+export function isUserActive(error?: string): boolean {
+  return /user is active|action skipped/i.test(error || "");
+}
+
+/** Map any guard error to the single unified retry-later answer. */
+export function retryLaterError(error?: string): string {
+  if (!error) return USER_ACTIVE_MESSAGE;
+  return /user is active|action skipped/i.test(error) ? USER_ACTIVE_MESSAGE : error;
+}
+
 export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }

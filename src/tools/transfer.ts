@@ -6,7 +6,7 @@ import { audit, getMode, pathAllowed, type InputMode } from "../config.js";
 import { conflictSummary } from "../fileclip.js";
 import { runDragGesture, type GestureTarget } from "../gestures.js";
 import {
-  fail, markdownTable, textResult,
+  fail, isUserActive, markdownTable, textResult, USER_ACTIVE_MESSAGE,
 } from "../lib.js";
 import { safeCopy, verifyTransferItem, type TransferCheck, type SourceExpectation } from "../transfer.js";
 import {
@@ -26,11 +26,11 @@ const TARGET = z.strictObject({
 });
 
 function userActive(error?: string): boolean {
-  return /user is active|action skipped/i.test(error || "");
+  return isUserActive(error);
 }
 
 function retryLater(): ReturnType<typeof fail> {
-  return fail("User is active; action skipped. No input was sent. Retry when the user is idle.");
+  return fail(USER_ACTIVE_MESSAGE);
 }
 
 type ScreenConflict = NonNullable<Awaited<ReturnType<typeof checkScreenConflict>>>;

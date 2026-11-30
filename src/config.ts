@@ -204,6 +204,7 @@ const MUTATING_TOOLS = new Set([
   "center_window", "focus_workspace", "rename_workspace",
   "set_volume", "set_mute", "media_control", "control_service", "run_command",
   "send_notification", "set_agent_cursor", "set_enabled", "finish_agent_session",
+  "operator_action",
 ]);
 
 let editSeq = 0;
