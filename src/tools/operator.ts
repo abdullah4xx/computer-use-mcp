@@ -286,6 +286,24 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
     });
   }
 
+  if (action === "select") {
+    const from = await resolvePoint(args.point, args.x, args.y, args);
+    if (!from.ok) return operatorResult(action, "No input was sent.", { error: from.error });
+    if (args.end_point === undefined && args.x2 === undefined && args.y2 === undefined) {
+      return operatorResult(action, "No input was sent.", {
+        error: "Text selection requires an explicit end point (end_point or x2/y2).",
+      });
+    }
+    const to = await resolvePoint(args.end_point, args.x2, args.y2, args);
+    if (!to.ok) return operatorResult(action, "No input was sent.", { error: to.error });
+    const r = await performMouseDrag({
+      from_x: from.x, from_y: from.y, to_x: to.x, to_y: to.y,
+      button: args.button, mode,
+    });
+    if (userActive(r.error)) return retryLater(r.error);
+    return operatorResult(action, `Selected text from ${from.x},${from.y} to ${to.x},${to.y}.`, { error: r.error });
+  }
+
   if (action === "scroll") {
     const point = args.point || args.x !== undefined || args.y !== undefined
       ? await resolvePoint(args.point, args.x, args.y, args)
@@ -363,8 +381,8 @@ export function registerOperatorTools(server: McpServer): void {
       title: "Run a normalized operator action",
       description:
         "Dispatch one UI-TARS-style action through the existing guarded input engines. " +
-        "Supports mouse_move, click, double_click, right_click, middle_click, mouse_down/up, drag, scroll, " +
-        "type, press, hotkey, screenshot and wait. " +
+        "Supports mouse_move, click, double_click, right_click, middle_click, mouse_down/up, drag, " +
+        "select, scroll, type, press, hotkey, screenshot and wait. " +
         "Set normalized:true for 0..1000 coordinates and verify:true for honest before/after frame hashing. " +
         "Example: operator_action({action:'click', point:[500,500], normalized:true, window:'activewindow'}).",
       inputSchema: SCHEMA,

@@ -116,8 +116,18 @@ operator_action({action: "wait", seconds: 1})
 `operator_action` also accepts `hold_ms` for button/key holds, and drags require
 an explicit end point (`end_point` or `x2/y2`); a drag without a destination is
 refused. The canonical registry now covers `mouse_move, click, double_click,
-right_click, middle_click, mouse_down, mouse_up, drag, scroll, type, press,
-hotkey, screenshot, wait`.
+right_click, middle_click, mouse_down, mouse_up, drag, select, scroll, type,
+press, hotkey, screenshot, wait`.
+
+The human text pipeline is expressed through the operator: `select` performs the
+human-like text-selection drag, then `hotkey` with `keys:["ctrl","c"]` copies and
+`keys:["ctrl","v"]` pastes.
+
+```js
+operator_action({action: "select", x: 120, y: 220, end_point: [520, 220], normalized: true, window: "activewindow"})
+operator_action({action: "hotkey", keys: ["ctrl", "c"], window: "activewindow"})
+operator_action({action: "hotkey", keys: ["ctrl", "v"], window: "activewindow"})
+```
 
 `COMPUTER_USE_PATH_MODEL=curved` selects the deterministic Bezier path globally;
 `path_model` overrides it per mouse action. Origin and modification notes are in

@@ -247,12 +247,16 @@ try {
   assert.equal(normalizeAction("left_click"), "click");
   assert.equal(normalizeAction("Key Combination"), "hotkey");
   assert.equal(normalizeAction("unknown"), null);
-  assert.equal(OPERATOR_ACTIONS.length, 14);
+  assert.equal(OPERATOR_ACTIONS.length, 15);
   assert.equal(normalizeAction("middle_click"), "middle_click");
   assert.equal(normalizeAction("middleclick"), "middle_click");
   assert.equal(normalizeAction("wait"), "wait");
+  assert.equal(normalizeAction("select_text"), "select");
+  assert.equal(normalizeAction("textselect"), "select");
   assert.deepEqual(orderActions(["type", "mouse_move"]).ok ? orderActions(["type", "mouse_move"]).actions : [],
     ["mouse_move", "type"]);
+  assert.deepEqual(orderActions(["select", "type"]).ok ? orderActions(["select", "type"]).actions : [],
+    ["select", "type"]);
   assert.deepEqual(orderActions(["wait", "type"]).ok ? orderActions(["wait", "type"]).actions : [],
     ["type", "wait"]);
   assert.deepEqual(resizeCoordinates([500, 500], { width: 1000, height: 800 }), {

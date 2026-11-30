@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 /** Canonical operator actions, in the order UI-TARS applies a bounded batch. */
 export const OPERATOR_ACTIONS = [
   "mouse_move", "click", "double_click", "right_click", "middle_click", "mouse_down",
-  "mouse_up", "drag", "scroll", "type", "press", "hotkey", "screenshot", "wait",
+  "mouse_up", "drag", "select", "scroll", "type", "press", "hotkey", "screenshot", "wait",
 ] as const;
 
 export type OperatorActionName = (typeof OPERATOR_ACTIONS)[number];
@@ -28,6 +28,7 @@ const ALIASES: Record<string, OperatorActionName> = {
   down: "mouse_down", mousedown: "mouse_down", press_mouse: "mouse_down",
   up: "mouse_up", mouseup: "mouse_up", release_mouse: "mouse_up",
   mousedrag: "drag", drag_to: "drag",
+  textselect: "select", text_select: "select", select_text: "select", select: "select",
   wheel: "scroll", scroll_by: "scroll",
   input_text: "type", inputtext: "type", write: "type", enter_text: "type",
   key: "press", keypress: "press", key_press: "press",
