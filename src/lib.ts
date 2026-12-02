@@ -78,6 +78,7 @@ export function runRaw(cmd: string, args: string[] = [], opts: CmdOptions = {}):
 
 export function spawnDetached(cmd: string, args: string[] = []): number {
   const child = spawn(cmd, args, { detached: true, stdio: "ignore", env: process.env });
+  child.on("error", () => {}); // missing helpers must not crash the MCP server
   child.unref();
   return child.pid ?? -1;
 }
@@ -89,6 +90,7 @@ export function spawnDetached(cmd: string, args: string[] = []): number {
  */
 export function spawnDetachedWithInput(cmd: string, args: string[], input: string | Buffer): number {
   const child = spawn(cmd, args, { detached: true, stdio: ["pipe", "ignore", "ignore"], env: process.env });
+  child.on("error", () => {}); // missing helpers must not crash the MCP server
   child.stdin.on("error", () => {});
   child.stdin.write(input);
   child.stdin.end();

@@ -4,6 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { audit, COMMAND_TIMEOUT_MS } from "../config.js";
 import { resetPermission } from "../activity.js";
+import { hasCommand } from "../deps.js";
 import { requireControl, restoreAgentCursor } from "../cursor.js";
 import { stopRecording } from "../recorder.js";
 import { finishAgentSession, sessionStartLayout, trackApp } from "../session.js";
@@ -165,7 +166,9 @@ export function registerSystemTools(server: McpServer): void {
       annotations: { destructiveHint: true, openWorldHint: true },
     },
     async ({ command, timeout_ms, confirm_token: _confirmToken }) => {
-      const r = await runCommand("bash", ["-lc", command], { timeoutMs: timeout_ms, maxBytes: 2_000_000 });
+      const shell = (await hasCommand("bash")) ? "bash" : "sh";
+      const args = shell === "bash" ? ["-lc", command] : ["-c", command];
+      const r = await runCommand(shell, args, { timeoutMs: timeout_ms, maxBytes: 2_000_000 });
       await audit("run_command", { command: command.slice(0, 500), code: r.code, timeout_ms }, r.code === 0);
       const out = truncate(r.stdout, 12_000);
       const err = truncate(r.stderr, 4_000);
