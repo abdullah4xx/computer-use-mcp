@@ -96,9 +96,8 @@ export function registerSafetyTools(server: McpServer): void {
     {
       title: "Disable computer control",
       description:
-        "Global kill switch. Disable blocks every tool except status, audit and this one. " +
-        "Only enabled:false is accepted; re-enable by deleting the disabled file manually.",
-      inputSchema: z.strictObject({ enabled: z.boolean().describe("false to block all control tools immediately") }),
+        "Global kill switch. Disable blocks every tool except status, audit and this one.",
+      inputSchema: z.strictObject({ enabled: z.boolean() }),
       annotations: { destructiveHint: true },
     },
     async ({ enabled }) => {
@@ -121,7 +120,7 @@ export function registerSafetyTools(server: McpServer): void {
       title: "Read audit log",
       description: "Read the most recent audit entries. Returns both JSON text and entry count.",
       inputSchema: z.strictObject({
-        limit: z.number().int().min(1).max(500).default(50).describe("Number of recent entries"),
+        limit: z.number().int().min(1).max(500).default(50),
         tool: z.string().optional().describe("Optional exact tool name filter"),
       }),
       annotations: { readOnlyHint: true },

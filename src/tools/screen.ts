@@ -65,20 +65,18 @@ export function registerScreenTools(server: McpServer): void {
     {
       title: "Take screenshot",
       description:
-        "Capture the whole desktop or a region as an image the agent can see. Native Wayland capture via grim, " +
-        "with X11 fallback. The returned note reports logical-to-image scale. " +
-        "Example: take_screenshot({region: {x: 0, y: 0, width: 800, height: 600}}).",
+        "Capture the whole desktop or a region as an image the agent can see. Native Wayland capture via grim, with X11 fallback.",
       inputSchema: z.strictObject({
         region: z.strictObject({
-          x: z.number().int().min(0).describe("Region left coordinate"),
-          y: z.number().int().min(0).describe("Region top coordinate"),
-          width: z.number().int().min(1).describe("Region width"),
-          height: z.number().int().min(1).describe("Region height"),
-        }).optional().describe("Optional capture region; omit for full screen"),
+          x: z.number().int().min(0),
+          y: z.number().int().min(0),
+          width: z.number().int().min(1),
+          height: z.number().int().min(1),
+        }).optional().describe("Optional capture region; omit for full"),
         format: z.enum(["png", "jpeg"]).default("png").describe("Image format"),
-        scale: z.number().min(0.25).max(2).default(1).describe("Scale factor; lower values reduce image size"),
-        save_path: z.string().optional().describe("Optional path in an allowed root to also save the image to disk"),
-        include_image: z.boolean().default(true).describe("Return the image inline for the model to see"),
+        scale: z.number().min(0.25).max(2).default(1),
+        save_path: z.string().optional().describe("Optional path in an allowed root to"),
+        include_image: z.boolean().default(true).describe("Return the image inline for the model"),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -177,15 +175,13 @@ export function registerScreenTools(server: McpServer): void {
     {
       title: "Read text on screen",
       description:
-        "Run OCR on a screenshot and return the detected text. Available languages depend on installed " +
-        "Tesseract data (eng, afr, ara, osd). " +
-        "Example: ocr_screen({region: {x: 0, y: 0, width: 1366, height: 768}}).",
+        "Run OCR on a screenshot and return the detected text. Available languages depend on installed Tesseract data (eng, afr, ara, osd).",
       inputSchema: z.strictObject({
         region: z.strictObject({
-          x: z.number().int().min(0).describe("Region left coordinate"),
-          y: z.number().int().min(0).describe("Region top coordinate"),
-          width: z.number().int().min(1).describe("Region width"),
-          height: z.number().int().min(1).describe("Region height"),
+          x: z.number().int().min(0),
+          y: z.number().int().min(0),
+          width: z.number().int().min(1),
+          height: z.number().int().min(1),
         }).optional().describe("Optional region to OCR"),
         language: z.string().min(2).default(OCR_LANGUAGE).describe("Tesseract language code"),
       }),

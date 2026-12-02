@@ -33,8 +33,7 @@ export function registerMediaTools(server: McpServer): void {
     {
       title: "Set audio volume",
       description:
-        "Set or adjust the default sink volume. Use percent for absolute, delta_percent for relative. " +
-        "Example: set_volume({percent: 40}) or set_volume({delta_percent: -10}).",
+        "Set or adjust the default sink volume. Use percent for absolute, delta_percent for relative.",
       inputSchema: z.strictObject({
         percent: z.number().int().min(0).max(150).optional().describe("Absolute volume percentage"),
         delta_percent: z.number().int().min(-100).max(100).optional().describe("Relative change"),
@@ -104,7 +103,7 @@ export function registerMediaTools(server: McpServer): void {
       title: "Get current playback",
       description: "Read MPRIS metadata and playback status from the active player.",
       inputSchema: z.strictObject({
-        player: z.string().optional().describe("Player name, e.g. firefox; omit for the active player"),
+        player: z.string().optional().describe("Player name, e.g. firefox; omit for the"),
       }),
       annotations: { readOnlyHint: true },
     },

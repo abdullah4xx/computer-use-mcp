@@ -25,54 +25,43 @@ import {
 } from "./input.js";
 import { focusSelector, windowRegion } from "./window.js";
 
-const MODE = z.enum(["human", "agent"]).optional()
-  .describe("Override the global input mode for this call only");
+const MODE = z.enum(["human", "agent"]).optional().describe("Override the global input mode for this");
 
 const POINT = z.union([
-  z.tuple([z.number().int(), z.number().int()]),
+  z.tuple([z.number(), z.number()]),
   z.string().min(1).max(100),
-]).describe("Target point as [x,y] or 'x,y'");
+]);
 
 const REGION = z.strictObject({
-  x: z.number().int(), y: z.number().int(),
-  width: z.number().int().min(1), height: z.number().int().min(1),
+  x: z.number(), y: z.number(),
+  width: z.number().min(1), height: z.number().min(1),
 });
 
 const SCHEMA = z.strictObject({
-  action: z.string().min(1).max(60).describe("Canonical or aliased action name"),
-  window: z.string().min(1).default("activewindow")
-    .describe("Strict Hyprland selector to focus and bind this action to"),
-  x: z.number().int().optional().describe("Absolute or normalized X"),
-  y: z.number().int().optional().describe("Absolute or normalized Y"),
-  x2: z.number().int().optional().describe("Drag destination X"),
-  y2: z.number().int().optional().describe("Drag destination Y"),
-  point: POINT.optional().describe("Target point; takes precedence over x/y"),
-  end_point: POINT.optional().describe("Drag destination point"),
-  normalized: z.boolean().default(false)
-    .describe("Interpret points as a 0..1000 grid (or 0..1 ratios) relative to window/region"),
-  region: REGION.optional().describe("Logical box used when converting normalized coordinates"),
-  button: z.enum(["left", "middle", "right"]).default("left").describe("Mouse button"),
-  count: z.number().int().min(1).max(5).default(1).describe("Click count"),
-  text: z.string().max(10_000).optional().describe("Text for action:'type'"),
-  keys: z.array(z.string().min(1)).max(6).optional().describe("Keys for action:'press' or 'hotkey'"),
-  direction: z.enum(["up", "down", "left", "right"]).default("down")
-    .describe("Scroll direction"),
-  amount: z.number().int().min(1).max(20).default(3).describe("Scroll steps"),
-  hold_ms: z.number().int().min(0).max(5000).default(0).describe("Key or button hold time"),
-  choices: z.number().int().min(1).max(64).default(1)
-    .describe("Visible choices for human decision timing"),
-  path_model: z.enum(["sigma", "minjerk", "curved"]).optional()
-    .describe("Optional mouse trajectory model for this action"),
-  verify: z.boolean().default(false)
-    .describe("Hash a frame before and after and report no_visible_change honestly"),
-  include_cursor: z.boolean().default(false)
-    .describe("Include the pointer in captured frames; needed to verify mouse_move"),
-  verify_delay_ms: z.number().int().min(0).max(2000).default(250)
-    .describe("Wait this long after the action before the verification capture"),
-  save_path: z.string().min(1).max(1000).optional()
-    .describe("Optional path for the screenshot returned by action:'screenshot'"),
-  seconds: z.number().int().min(0).max(3600).default(1)
-    .describe("Seconds to wait for (action:'wait')"),
+  action: z.string().min(1).max(60),
+  window: z.string().min(1).default("activewindow"),
+  x: z.number().optional(),
+  y: z.number().optional(),
+  x2: z.number().optional(),
+  y2: z.number().optional(),
+  point: POINT.optional(),
+  end_point: POINT.optional(),
+  normalized: z.boolean().default(false),
+  region: REGION.optional(),
+  button: z.enum(["left", "middle", "right"]).default("left"),
+  count: z.number().int().min(1).max(5).default(1),
+  text: z.string().max(10_000).optional(),
+  keys: z.array(z.string().min(1)).max(6).optional(),
+  direction: z.enum(["up", "down", "left", "right"]).default("down"),
+  amount: z.number().int().min(1).max(20).default(3),
+  hold_ms: z.number().int().min(0).max(5000).default(0),
+  choices: z.number().int().min(1).max(64).default(1),
+  path_model: z.enum(["sigma", "minjerk", "curved"]).optional(),
+  verify: z.boolean().default(false),
+  include_cursor: z.boolean().default(false),
+  verify_delay_ms: z.number().int().min(0).max(2000).default(250),
+  save_path: z.string().min(1).max(1000).optional(),
+  seconds: z.number().int().min(0).max(3600).default(1),
   mode: MODE,
 });
 
@@ -136,7 +125,7 @@ async function resolvePoint(
         if (!converted.ok) return converted;
         return { ok: true, ...converted.point, source: converted.source };
       }
-      return { ok: true, x: fallbackX, y: fallbackY, source: "pixels" };
+      return { ok: true, x: Math.round(fallbackX), y: Math.round(fallbackY), source: "pixels" };
     }
     const [x, y] = await currentCursorPosition();
     return { ok: true, x, y, source: "current-pointer" };
@@ -360,6 +349,68 @@ async function execute(args: Args): Promise<DispatchResult> {
   return result;
 }
 
+const STEP = SCHEMA.omit({ window: true, mode: true, choices: true, path_model: true }).extend({
+  window: z.string().min(1).optional(),
+});
+
+const SEQUENCE = z.strictObject({
+  steps: z.array(STEP).min(1).max(20),
+  window: z.string().min(1).default("activewindow"),
+  mode: MODE,
+  delay_ms: z.number().int().min(0).max(5000).default(0),
+  stop_on_error: z.boolean().default(true),
+  stop_on_no_change: z.boolean().default(false),
+});
+
+type SequenceArgs = z.infer<typeof SEQUENCE>;
+
+function renderSequence(results: DispatchResult[], stopped: string | null): string {
+  const payload = {
+    success: results.every((r) => r.success),
+    completed: results.length,
+    ...(stopped ? { stopped } : {}),
+    steps: results.map((r, index) => ({
+      index,
+      action: r.action,
+      success: r.success,
+      effect: r.effect,
+      ...(r.error ? { error: r.error } : {}),
+      ...(r.verification ? { verification: r.verification } : {}),
+    })),
+  };
+  const text = JSON.stringify(payload);
+  const touchesScreen = results.some((r) => r.effect.includes("screen") || r.verification);
+  return touchesScreen ? `${text}\n${UNTRUSTED_SCREEN_NOTE}` : text;
+}
+
+async function executeSequence(args: SequenceArgs): Promise<{ result: OperatorResult; results: DispatchResult[]; images: Buffer[]; stopped: string | null }> {
+  const results: DispatchResult[] = [];
+  const images: Buffer[] = [];
+  let stopped: string | null = null;
+  for (let index = 0; index < args.steps.length; index++) {
+    const raw = args.steps[index]!;
+    const step: Args = { ...raw, window: raw.window ?? args.window, mode: args.mode, choices: 1 } as Args;
+    const result = await execute(step);
+    results.push(result);
+    if (result.image && images.length < 4) images.push(result.image);
+    if (!result.success && args.stop_on_error) {
+      stopped = `step ${index} failed`;
+      break;
+    }
+    if (args.stop_on_no_change && result.verification && !result.verification.visibleChange) {
+      stopped = `step ${index} made no visible change`;
+      break;
+    }
+    if (args.delay_ms > 0 && index < args.steps.length - 1) await sleep(args.delay_ms);
+  }
+  return {
+    result: { success: results.every((r) => r.success), action: "sequence", effect: `${results.length} step(s)` },
+    results,
+    images,
+    stopped,
+  };
+}
+
 function render(result: OperatorResult): string {
   const lines = [
     JSON.stringify({
@@ -380,11 +431,8 @@ export function registerOperatorTools(server: McpServer): void {
     {
       title: "Run a normalized operator action",
       description:
-        "Dispatch one UI-TARS-style action through the existing guarded input engines. " +
-        "Supports mouse_move, click, double_click, right_click, middle_click, mouse_down/up, drag, " +
-        "select, scroll, type, press, hotkey, screenshot and wait. " +
-        "Set normalized:true for 0..1000 coordinates and verify:true for honest before/after frame hashing. " +
-        "Example: operator_action({action:'click', point:[500,500], normalized:true, window:'activewindow'}).",
+        "WHAT: run one normalized GUI action (click, type, drag, scroll, screenshot, wait). " +
+        "WHEN: cross-app UI control. RETURNS: success, effect, error, optional verification.",
       inputSchema: SCHEMA,
       annotations: { destructiveHint: true, openWorldHint: true },
     },
@@ -399,6 +447,35 @@ export function registerOperatorTools(server: McpServer): void {
         return imagesResult(render(result), [{ data: result.image.toString("base64"), mimeType: "image/png" }]);
       }
       return result.success ? textResult(render(result)) : fail(render(result));
+    }
+  );
+
+  server.registerTool(
+    "operator_sequence",
+    {
+      title: "Run several operator actions in one call",
+      description:
+        "WHAT: run up to 20 operator actions in order. WHEN: multi-step GUI work without extra round trips. " +
+        "RETURNS: per-step success/effect and optional screenshots.",
+      inputSchema: SEQUENCE,
+      annotations: { destructiveHint: true, openWorldHint: true },
+    },
+    async (args) => {
+      const started = Date.now();
+      const run = await executeSequence(args);
+      await audit("operator_sequence", {
+        actions: args.steps.map((step) => step.action),
+        completed: run.result.effect,
+        stopped: run.stopped,
+        delay_ms: args.delay_ms,
+        mode: args.mode,
+        duration_ms: Date.now() - started,
+      }, run.result.success);
+      const text = renderSequence(run.results, run.stopped);
+      if (run.images.length > 0) {
+        return imagesResult(text, run.images.map((image) => ({ data: image.toString("base64"), mimeType: "image/png" })));
+      }
+      return run.result.success ? textResult(text) : fail(text);
     }
   );
 

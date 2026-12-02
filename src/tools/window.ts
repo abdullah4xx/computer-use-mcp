@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { audit } from "../config.js";
 import { requireControl } from "../cursor.js";
+import { createToolGroup } from "../registry.js";
 import { hyprEval, luaString } from "../hypr.js";
 import {
   fail, markdownTable, parseJson, runCommand, screenTextResult, sleep, textResult, truncate,
@@ -137,14 +138,15 @@ function renderWindows(list: HyprWindow[]): string {
 }
 
 export function registerWindowTools(server: McpServer): void {
-  server.registerTool(
+  const group = createToolGroup(server);
+  group.register(
     "list_windows",
     {
       title: "List windows",
       description: "List open windows with class, title, workspace, PID and backend. Supports pagination.",
       inputSchema: z.strictObject({
-        limit: z.number().int().min(1).max(200).default(50).describe("Maximum windows to return"),
-        offset: z.number().int().min(0).default(0).describe("Number of windows to skip"),
+        limit: z.number().int().min(1).max(200).default(50),
+        offset: z.number().int().min(0).default(0),
         response_format: z.enum(["markdown", "json"]).default("markdown").describe("Output format"),
       }),
       annotations: { readOnlyHint: true },
@@ -166,7 +168,7 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "get_active_window",
     {
       title: "Get active window",
@@ -190,13 +192,12 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "focus_window",
     {
       title: "Focus a window",
       description:
-        "Focus a window by Hyprland selector: address:0x..., class:..., title:..., pid:..., or activewindow. " +
-        "Example: focus_window({selector: 'class:kitty'}).",
+        "Focus a window by Hyprland selector: address:0x..., class:..., title:..., pid:..., or activewindow.",
       inputSchema: z.strictObject({
         selector: z.string().min(1).describe("Hyprland window selector"),
       }),
@@ -212,7 +213,7 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "set_window_fullscreen",
     {
       title: "Set fullscreen",
@@ -243,14 +244,14 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "close_window",
     {
       title: "Close a window",
       description: "Gracefully close a window selected by Hyprland selector.",
       inputSchema: z.strictObject({
         selector: z.string().min(1).describe("Hyprland window selector"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
@@ -272,14 +273,14 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "kill_window",
     {
       title: "Force kill a window",
       description: "Force kill a window's client. Destructive — unsaved data will be lost.",
       inputSchema: z.strictObject({
         selector: z.string().min(1).describe("Hyprland window selector"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
@@ -301,14 +302,14 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "move_window_to_workspace",
     {
       title: "Move window to workspace",
       description: "Move a window to a workspace by ID or name.",
       inputSchema: z.strictObject({
         selector: z.string().min(1).describe("Hyprland window selector"),
-        workspace: z.union([z.number().int(), z.string().min(1)]).describe("Workspace ID or name"),
+        workspace: z.union([z.number().int(), z.string().min(1)]),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -325,7 +326,7 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "resize_window",
     {
       title: "Resize focused window",
@@ -334,8 +335,8 @@ export function registerWindowTools(server: McpServer): void {
         "the client decides whether a large resize is destructive.",
       inputSchema: z.strictObject({
         selector: z.string().min(1).describe("Hyprland window selector"),
-        direction: z.enum(["left", "right", "up", "down"]).describe("Direction to resize"),
-        delta: z.number().int().min(-2000).max(2000).describe("Requested pixel delta (clamped to a small step)"),
+        direction: z.enum(["left", "right", "up", "down"]),
+        delta: z.number().int().min(-2000).max(2000).describe("Requested pixel delta (clamped to a"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -358,7 +359,7 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "toggle_window_floating",
     {
       title: "Toggle floating window",
@@ -378,7 +379,7 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "center_window",
     {
       title: "Center window",
@@ -398,7 +399,7 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "list_workspaces",
     {
       title: "List workspaces",
@@ -423,13 +424,13 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "focus_workspace",
     {
       title: "Switch workspace",
       description: "Switch focus to a workspace by ID or name.",
       inputSchema: z.strictObject({
-        workspace: z.union([z.number().int(), z.string().min(1)]).describe("Workspace ID or name"),
+        workspace: z.union([z.number().int(), z.string().min(1)]),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -444,14 +445,14 @@ export function registerWindowTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "rename_workspace",
     {
       title: "Rename workspace",
       description: "Rename a workspace.",
       inputSchema: z.strictObject({
-        workspace: z.union([z.number().int(), z.string().min(1)]).describe("Workspace ID or name"),
-        name: z.string().min(1).max(60).describe("New workspace name"),
+        workspace: z.union([z.number().int(), z.string().min(1)]),
+        name: z.string().min(1).max(60),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -461,6 +462,58 @@ export function registerWindowTools(server: McpServer): void {
       await audit("rename_workspace", { workspace, name }, r.ok);
       if (!r.ok) return fail(r.error || "rename failed");
       return textResult(`Renamed workspace ${workspace} to ${name}.`);
+    }
+  );
+
+  server.registerTool(
+    "window_layout",
+    {
+      title: "Window and workspace commands (preferred group)",
+      description:
+        "WHAT: one action-based call for list/active/focus/fullscreen/floating/center/resize/close/kill/move and workspace list/switch/rename. " +
+        "WHEN: prefer this over the individual window_* tools; one stable schema is faster for the agent. " +
+        "RETURNS: the same result as the selected command.",
+      inputSchema: z.strictObject({
+        action: z.enum([
+          "list", "active", "focus", "fullscreen", "floating", "center",
+          "resize", "close", "kill", "move",
+          "workspaces", "workspace", "rename_workspace",
+        ]),
+        selector: z.string().min(1).optional(),
+        state: z.enum(["toggle", "on", "off"]).optional(),
+        workspace: z.union([z.number().int(), z.string().min(1)]).optional(),
+        name: z.string().min(1).max(60).optional(),
+        direction: z.enum(["left", "right", "up", "down"]).optional(),
+        delta: z.number().int().min(-2000).max(2000).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+        offset: z.number().int().min(0).optional(),
+        response_format: z.enum(["markdown", "json"]).optional(),
+      }),
+      annotations: { destructiveHint: true, openWorldHint: true },
+    },
+    async (args) => {
+      const map: Record<string, { tool: string; keys: string[] }> = {
+        list: { tool: "list_windows", keys: ["limit", "offset", "response_format"] },
+        active: { tool: "get_active_window", keys: [] },
+        focus: { tool: "focus_window", keys: ["selector"] },
+        fullscreen: { tool: "set_window_fullscreen", keys: ["selector", "state"] },
+        floating: { tool: "toggle_window_floating", keys: ["selector"] },
+        center: { tool: "center_window", keys: ["selector"] },
+        resize: { tool: "resize_window", keys: ["selector", "direction", "delta"] },
+        close: { tool: "close_window", keys: ["selector"] },
+        kill: { tool: "kill_window", keys: ["selector"] },
+        move: { tool: "move_window_to_workspace", keys: ["selector", "workspace"] },
+        workspaces: { tool: "list_workspaces", keys: ["response_format"] },
+        workspace: { tool: "focus_workspace", keys: ["workspace"] },
+        rename_workspace: { tool: "rename_workspace", keys: ["workspace", "name"] },
+      };
+      const entry = map[args.action]!;
+      const payload: Record<string, unknown> = {};
+      for (const key of entry.keys) {
+        const value = (args as Record<string, unknown>)[key];
+        if (value !== undefined) payload[key] = value;
+      }
+      return group.dispatch(entry.tool, payload);
     }
   );
 }

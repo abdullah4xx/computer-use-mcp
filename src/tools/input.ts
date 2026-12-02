@@ -233,8 +233,7 @@ export async function setVirtualModifiers(
 
 const MOUSE_BUTTON: Record<string, number> = { left: 1, middle: 2, right: 3 };
 
-const MODE_PARAM = z.enum(["human", "agent"]).optional()
-  .describe("Override the global input mode for this call only");
+const MODE_PARAM = z.enum(["human", "agent"]).optional().describe("Override the global input mode for this");
 
 function effectiveMode(mode?: InputMode): InputMode {
   return mode ?? getMode();
@@ -876,8 +875,8 @@ export function registerInputTools(server: McpServer): void {
         "Switch between fast 'agent' input and human-like 'human' timing for this process. " +
         "Set persist:true to also save the choice in the config directory for future processes.",
       inputSchema: z.strictObject({
-        mode: z.enum(["human", "agent"]).describe("Input mode to use for later calls"),
-        persist: z.boolean().default(false).describe("Save the mode to CONFIG_DIR/mode for future processes"),
+        mode: z.enum(["human", "agent"]),
+        persist: z.boolean().default(false).describe("Save the mode to CONFIG_DIR/mode for"),
       }),
       annotations: { destructiveHint: false },
     },
@@ -908,14 +907,13 @@ export function registerInputTools(server: McpServer): void {
     {
       title: "Move mouse",
       description:
-        "Move the compositor cursor to absolute screen coordinates with a visible eased animation. " +
-        "Returns the previous and new position. Example: mouse_move({x: 640, y: 400}).",
+        "WHAT: move cursor to absolute coordinates. WHEN: positioning before click/drag.",
       inputSchema: z.strictObject({
-        x: z.number().int().min(0).describe("Absolute X coordinate in logical screen pixels"),
-        y: z.number().int().min(0).describe("Absolute Y coordinate in logical screen pixels"),
-        smooth: z.boolean().default(true).describe("Animate the movement so it is visible on screen"),
-        duration_ms: z.number().int().min(0).max(3000).default(AGENT_MOVE_DURATION_MS).describe("Animation duration in milliseconds (agent mode only)"),
-        steps: z.number().int().min(1).max(40).default(AGENT_CURSOR_STEPS).describe("Number of animation steps (agent mode only)"),
+        x: z.number().int().min(0),
+        y: z.number().int().min(0),
+        smooth: z.boolean().default(true).describe("Animate move"),
+        duration_ms: z.number().int().min(0).max(3000).default(AGENT_MOVE_DURATION_MS).describe("Animation ms (agent)"),
+        steps: z.number().int().min(1).max(40).default(AGENT_CURSOR_STEPS).describe("Steps (agent)"),
         mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -933,19 +931,16 @@ export function registerInputTools(server: McpServer): void {
     {
       title: "Click mouse",
       description:
-        "WHAT: click a mouse button, optionally after moving to a position. WHEN: activating a control or choosing a visible item. " +
-        "RETURNS: button count, backend and any motion fallback. NEXT: read the screen or call the relevant GUI action tool. " +
-        "Uses a real Wayland virtual pointer so native Wayland and Xwayland windows both receive the click. " +
-        "Example: mouse_click({button:'left', x:100, y:200, hold_ms:120}).",
+        "WHAT: click mouse button, optionally at position. WHEN: activate a control.",
       inputSchema: z.strictObject({
-        button: z.enum(["left", "middle", "right"]).default("left").describe("Mouse button to click"),
-        x: z.number().int().min(0).optional().describe("Optional X coordinate to move to before clicking"),
-        y: z.number().int().min(0).optional().describe("Optional Y coordinate to move to before clicking"),
-        count: z.number().int().min(1).max(5).default(1).describe("Number of clicks"),
-        backend: z.enum(["auto", "hyprland", "xtest"]).default("auto").describe("Input backend override (agent mode)"),
-        choices: z.number().int().min(1).max(64).default(1).describe("Optional number of visible choices for Hick-Hyman decision time (human mode)"),
-        context: z.string().max(200).optional().describe("Optional stable app|role|element key for E2 practice memory (human mode)"),
-        hold_ms: z.number().int().min(0).max(5000).default(0).describe("Optional button hold duration; 0 uses the modelled dwell"),
+        button: z.enum(["left", "middle", "right"]).default("left"),
+        x: z.number().int().min(0).optional(),
+        y: z.number().int().min(0).optional(),
+        count: z.number().int().min(1).max(5).default(1),
+        backend: z.enum(["auto", "hyprland", "xtest"]).default("auto").describe("Backend (agent)"),
+        hold_ms: z.number().int().min(0).max(5000).default(0),
+        choices: z.number().int().min(1).max(64).default(1),
+        context: z.string().max(200).optional(),
         mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -953,10 +948,8 @@ export function registerInputTools(server: McpServer): void {
     async (args) => {
       const result = await performMouseClick(args);
       if (!result.ok) return fail(retryLaterError(result.error));
-      const mode = effectiveMode(args.mode);
       return textResult(
-        `${args.count ?? 1} × ${args.button ?? "left"} click sent ` +
-        `${mode === "human" ? "with human-like timing" : `via ${result.useXtest ? "XTEST" : "Wayland virtual pointer"}`}.` +
+        `${args.count ?? 1} × ${args.button ?? "left"} click sent.` +
         (result.hold_ms ? ` Hold: ${result.hold_ms}ms.` : "") +
         (result.fallback ? ` (${result.fallback})` : "")
       );
@@ -968,13 +961,12 @@ export function registerInputTools(server: McpServer): void {
     {
       title: "Scroll mouse wheel",
       description:
-        "Scroll the mouse wheel vertically or horizontally at the current pointer position using the " +
-        "Wayland virtual pointer. Example: mouse_scroll({direction: 'down', amount: 3}).",
+        "WHAT: scroll wheel at cursor. WHEN: scroll content.",
       inputSchema: z.strictObject({
-        direction: z.enum(["up", "down", "left", "right"]).describe("Scroll direction"),
-        amount: z.number().int().min(1).max(20).default(3).describe("Number of wheel steps"),
-        x: z.number().int().min(0).optional().describe("Optional X coordinate to move to first"),
-        y: z.number().int().min(0).optional().describe("Optional Y coordinate to move to first"),
+        direction: z.enum(["up", "down", "left", "right"]),
+        amount: z.number().int().min(1).max(20).default(3),
+        x: z.number().int().min(0).optional(),
+        y: z.number().int().min(0).optional(),
         mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -982,10 +974,7 @@ export function registerInputTools(server: McpServer): void {
     async ({ direction, amount, x, y, mode }) => {
       const result = await performMouseScroll({ direction, amount, x, y, mode });
       if (!result.ok) return fail(retryLaterError(result.error));
-      return textResult(
-        `Scrolled ${direction} ${amount} step(s)` +
-        (effectiveMode(mode) === "human" ? " with human-like pauses." : ".")
-      );
+      return textResult(`Scrolled ${direction} ${amount} step(s).`);
     }
   );
 
@@ -994,15 +983,14 @@ export function registerInputTools(server: McpServer): void {
     {
       title: "Drag with mouse",
       description:
-        "Press a mouse button with the Wayland virtual pointer, smoothly drag to a destination, then release. " +
-        "Example: mouse_drag({from_x: 100, from_y: 100, to_x: 500, to_y: 300}).",
+        "WHAT: press-drag-release between two points. WHEN: move/resize/select by drag.",
       inputSchema: z.strictObject({
-        from_x: z.number().int().min(0).describe("Start X coordinate"),
-        from_y: z.number().int().min(0).describe("Start Y coordinate"),
-        to_x: z.number().int().min(0).describe("End X coordinate"),
-        to_y: z.number().int().min(0).describe("End Y coordinate"),
-        button: z.enum(["left", "middle", "right"]).default("left").describe("Button to hold during drag"),
-        duration_ms: z.number().int().min(0).max(3000).default(500).describe("Drag duration (agent mode only)"),
+        from_x: z.number().int().min(0).describe("Start X"),
+        from_y: z.number().int().min(0).describe("Start Y"),
+        to_x: z.number().int().min(0).describe("End X"),
+        to_y: z.number().int().min(0).describe("End Y"),
+        button: z.enum(["left", "middle", "right"]).default("left"),
+        duration_ms: z.number().int().min(0).max(3000).default(500).describe("Drag ms (agent)"),
         mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -1014,8 +1002,7 @@ export function registerInputTools(server: McpServer): void {
       }, result.ok);
       if (!result.ok) return fail(retryLaterError(result.error));
       return textResult(
-        `Dragged ${button} button from ${from_x},${from_y} to ${to_x},${to_y}` +
-        (effectiveMode(mode) === "human" ? " with a human-like path." : ".") +
+        `Dragged ${button} button from ${from_x},${from_y} to ${to_x},${to_y}.` +
         (result.fallback ? ` (${result.fallback})` : "")
       );
     }
@@ -1040,14 +1027,13 @@ export function registerInputTools(server: McpServer): void {
     {
       title: "Press key or shortcut",
       description:
-        "Press a key or key combination through a real Wayland virtual keyboard, so characters appear gradually " +
-        "in the focused window. Example: press_key({keys: ['ctrl', 'shift', 't']}) or press_key({keys: ['enter']}).",
+        "WHAT: press key/combo via virtual keyboard. WHEN: shortcuts or key input.",
       inputSchema: z.strictObject({
-        keys: z.array(z.string().min(1)).min(1).max(6).describe("Keys; modifier names first, main key last"),
-        hold_ms: z.number().int().min(0).max(5000).default(0).describe("Hold duration; 0 sends a normal press+release"),
-        window: z.string().default("activewindow").describe("Hyprland window selector, defaults to active window"),
-        choices: z.number().int().min(1).max(64).default(1).describe("Optional number of visible choices for Hick-Hyman decision time (human mode)"),
-        context: z.string().max(200).optional().describe("Optional stable app|role|element key for E2 practice memory (human mode)"),
+        keys: z.array(z.string().min(1)).min(1).max(6),
+        hold_ms: z.number().int().min(0).max(5000).default(0),
+        window: z.string().default("activewindow"),
+        choices: z.number().int().min(1).max(64).default(1),
+        context: z.string().max(200).optional(),
         mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -1068,21 +1054,18 @@ export function registerInputTools(server: McpServer): void {
     {
       title: "Type text",
       description:
-        "Type text into the focused window using native key events. Latin text is typed character by character; " +
-        "non-Latin text is pasted through the clipboard and the previous clipboard content is restored. " +
-        "Example: type_text({text: 'hello world'}).",
+        "WHAT: type text into focused window. WHEN: text entry.",
       inputSchema: z.strictObject({
-        text: z.string().min(1).max(10_000).describe("Text to type into the focused window"),
-        chunk_size: z.number().int().min(1).max(40).default(12).describe("Characters sent per batch"),
+        text: z.string().min(1).max(10_000),
+        chunk_size: z.number().int().min(1).max(40).default(12).describe("Chars per batch"),
         paste_modifiers: z
           .string()
           .max(40)
           .default(PASTE_MODIFIERS)
-          .describe("Modifiers used to paste non-Latin text; use 'ctrl shift' in terminals such as kitty"),
+          .describe("Paste modifiers (terminal: 'ctrl shift')"),
         how: z.enum(["auto", "type", "paste"]).optional()
-          .describe("Force typing or clipboard paste; auto picks from text, length and the time budget"),
-        humanize_errors: z.boolean().optional()
-          .describe("Opt in to self-corrected typos; final text is always exact"),
+          .describe("Force type/paste; auto picks"),
+        humanize_errors: z.boolean().optional(),
         mode: MODE_PARAM,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -1092,10 +1075,9 @@ export function registerInputTools(server: McpServer): void {
         text, chunk_size, paste_modifiers, how, humanize_errors, mode,
       });
       if (!result.ok) return fail(retryLaterError(result.error));
-      if (result.mode === "human") {
-        return textResult(`Typed ${text.length} character(s) with human-like timing.`);
-      }
-      return textResult(`Typed ${result.typed ?? 0} character(s) directly and pasted ${result.pasted ?? 0} non-Latin character(s).`);
+      return textResult(
+        `Typed ${text.length} character(s) (${result.typed ?? 0} direct, ${result.pasted ?? 0} pasted).`
+      );
     }
   );
 
@@ -1107,7 +1089,7 @@ export function registerInputTools(server: McpServer): void {
         "Enable or disable the red agent cursor theme. When enabled, the pointer switches to a distinct red cursor " +
         "during agent input and returns to the user cursor after a short idle period.",
       inputSchema: z.strictObject({
-        enabled: z.boolean().describe("true to use the distinct agent cursor, false to restore the user cursor"),
+        enabled: z.boolean(),
       }),
       annotations: { destructiveHint: false },
     },
@@ -1138,8 +1120,7 @@ export function registerInputTools(server: McpServer): void {
     {
       title: "Flash agent cursor",
       description:
-        "Activate the distinct agent cursor for a moment so the user can see which pointer belongs to the agent. " +
-        "Useful before a sequence of mouse interactions.",
+        "Activate the distinct agent cursor for a moment so the user can see which pointer belongs to the agent.",
       inputSchema: z.strictObject({}),
       annotations: { destructiveHint: false },
     },

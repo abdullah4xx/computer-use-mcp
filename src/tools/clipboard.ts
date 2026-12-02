@@ -33,9 +33,9 @@ export function registerClipboardTools(server: McpServer): void {
     "set_clipboard",
     {
       title: "Write clipboard",
-      description: "Set the Wayland clipboard text. Example: set_clipboard({text: 'hello'}).",
+      description: "Set the Wayland clipboard text.",
       inputSchema: z.strictObject({
-        text: z.string().max(200_000).describe("Text to place on the clipboard"),
+        text: z.string().max(200_000),
         selection: z.enum(["clipboard", "primary"]).default("clipboard").describe("Which selection to write"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },

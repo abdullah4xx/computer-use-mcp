@@ -36,6 +36,9 @@ const checks: Array<[string, Record<string, unknown>]> = [
   ["list_workspaces", {}],
   ["get_mouse_position", {}],
   ["list_audio_devices", { kind: "sinks" }],
+  ["window_layout", { action: "active" }],
+  ["file_ops", { action: "list", path: process.cwd(), limit: 2 }],
+  ["operator_sequence", { steps: [{ action: "wait", seconds: 0 }] }],
 ];
 
 const unmapped = Array.from({ length: 0x5f }, (_, i) => String.fromCharCode(0x20 + i))

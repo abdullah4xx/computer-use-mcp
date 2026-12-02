@@ -61,18 +61,16 @@ export function registerRecordingTools(server: McpServer): void {
     {
       title: "Start screen recording",
       description:
-        "Record the desktop with wf-recorder (falling back to wl-screenrec/gpu-screen-recorder). " +
-        "Audio is opt-in: system, mic or both. Example: start_recording({target:'region', region:{x:0,y:0,width:640,height:480}}).",
+        "Record the desktop with wf-recorder (falling back to wl-screenrec/gpu-screen-recorder). Audio is opt-in: system, mic or both.",
       inputSchema: z.strictObject({
         target: z.enum(["full", "output", "region", "window"]).default("full"),
         region: REGION.optional().describe("Region for target:'region'"),
-        output: z.string().min(1).optional().describe("Deprecated alias for an output name"),
-        window: z.string().min(1).optional().describe("Hyprland selector for target:'window'"),
+        output: z.string().min(1).optional().describe("Deprecated; client controls approval"),
+        window: z.string().min(1).optional(),
         fps: z.number().int().min(5).max(60).default(30),
-        audio: z.enum(["none", "system", "mic", "both"]).default("none")
-          .describe("none, system sink monitor, microphone, or both"),
+        audio: z.enum(["none", "system", "mic", "both"]).default("none").describe("none, system sink monitor, microphone"),
         max_seconds: z.number().int().min(1).default(300).describe(`Auto-stop limit, capped at ${RECORD_MAX_SECONDS}`),
-        save_to: z.string().min(1).optional().describe("Allowed output path, default VIDEO_DIR/rec-*.mp4"),
+        save_to: z.string().min(1).optional().describe("Allowed output path, default"),
         quality: z.enum(["low", "normal", "high"]).default("normal"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -158,17 +156,16 @@ export function registerRecordingTools(server: McpServer): void {
     {
       title: "Extract recording frames",
       description:
-        "Extract keyframes, interval frames or chosen timestamps into a labelled contact sheet so the agent " +
-        "can inspect a video. Example: recording_frames({path:'~/Videos/computer-use/rec.mp4',every_s:2,ocr:true}).",
+        "Extract keyframes, interval frames or chosen timestamps into a labelled contact sheet so the agent can inspect a video.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Recording path inside an allowed root"),
+        path: z.string().min(1),
         mode: z.enum(["keyframes", "interval", "times"]).default("keyframes"),
         every_s: z.number().min(0.2).max(60).default(1).describe("Seconds between frames in interval mode"),
         times: z.array(z.number().min(0)).max(60).optional().describe("Timestamps in times mode"),
         max_frames: z.number().int().min(1).max(12).default(12),
-        grid: z.boolean().default(true).describe("Build one contact sheet when ImageMagick is available"),
+        grid: z.boolean().default(true).describe("Build one contact sheet when"),
         ocr: z.boolean().default(false).describe("OCR each extracted frame"),
-        save_to: z.string().min(1).optional().describe("Optional allowed path for the contact sheet"),
+        save_to: z.string().min(1).optional().describe("Optional allowed path for the contact"),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -256,10 +253,9 @@ export function registerRecordingTools(server: McpServer): void {
     {
       title: "Trim a recording",
       description:
-        "Copy a time range from a recording, re-encoding only when a stream copy is not possible. " +
-        "Example: trim_recording({path:'~/Videos/computer-use/rec.mp4',start_s:2,end_s:8}).",
+        "Copy a time range from a recording, re-encoding only when a stream copy is not possible.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Recording path inside an allowed root"),
+        path: z.string().min(1),
         start_s: z.number().min(0).describe("Start time in seconds"),
         end_s: z.number().min(0.1).describe("End time in seconds"),
         save_to: z.string().min(1).optional().describe("Allowed output path"),

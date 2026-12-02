@@ -124,9 +124,9 @@ export function registerSystemTools(server: McpServer): void {
       title: "List processes",
       description: "List running processes sorted by CPU usage, with optional text filter and pagination.",
       inputSchema: z.strictObject({
-        filter: z.string().optional().describe("Case-insensitive substring filter on the command line"),
-        limit: z.number().int().min(1).max(500).default(40).describe("Maximum processes to return"),
-        offset: z.number().int().min(0).default(0).describe("Number of matches to skip"),
+        filter: z.string().optional(),
+        limit: z.number().int().min(1).max(500).default(40),
+        offset: z.number().int().min(0).default(0),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -158,9 +158,9 @@ export function registerSystemTools(server: McpServer): void {
         "Run any shell command with a timeout, capturing stdout and stderr. No server-side command " +
         "allowlist; every call is audited and destructive approval belongs to client permissions.",
       inputSchema: z.strictObject({
-        command: z.string().min(1).max(8000).describe("Shell command to execute"),
-        timeout_ms: z.number().int().min(100).max(120_000).default(COMMAND_TIMEOUT_MS).describe("Timeout in milliseconds"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        command: z.string().min(1).max(8000),
+        timeout_ms: z.number().int().min(100).max(120_000).default(COMMAND_TIMEOUT_MS),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
@@ -179,10 +179,7 @@ export function registerSystemTools(server: McpServer): void {
     {
       title: "List running applications",
       description:
-        "WHAT: list running desktop applications with window counts, focus and workspace. WHEN: before open_app to " +
-        "choose what to launch. RETURNS: one row per window class with window count, focused flag, pid, workspace " +
-        "and recent titles. NEXT: call open_app with the class you want, then take_screenshot to confirm the launch. " +
-        "Example: list_apps({}).",
+        "WHAT: list running desktop applications with window counts, focus and workspace. WHEN: before open_app to choose what to launch.",
       inputSchema: z.strictObject({
         response_format: z.enum(["markdown", "json"]).default("markdown").describe("Output format"),
       }),
@@ -212,12 +209,11 @@ export function registerSystemTools(server: McpServer): void {
     {
       title: "Open an application",
       description:
-        "Launch an application detached. Known aliases: terminal/kitty, browser/firefox, files/xdg-open, " +
-        "or any executable name. Example: open_app({app: 'terminal'}).",
+        "Launch an application detached. Known aliases: terminal/kitty, browser/firefox, files/xdg-open, or any executable name.",
       inputSchema: z.strictObject({
-        app: z.string().min(1).describe("Application name or alias"),
+        app: z.string().min(1),
         args: z.array(z.string()).default([]).describe("Arguments passed to the application"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -239,7 +235,7 @@ export function registerSystemTools(server: McpServer): void {
       title: "Open a URL",
       description: "Open a URL in the default browser via xdg-open.",
       inputSchema: z.strictObject({
-        url: z.string().min(1).max(4000).describe("HTTP(S) URL to open"),
+        url: z.string().min(1).max(4000),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -257,10 +253,10 @@ export function registerSystemTools(server: McpServer): void {
       title: "Send desktop notification",
       description: "Show a desktop notification via the freedesktop.org D-Bus notification service.",
       inputSchema: z.strictObject({
-        title: z.string().min(1).max(200).describe("Notification title"),
+        title: z.string().min(1).max(200),
         message: z.string().min(1).max(2000).describe("Notification body"),
         urgency: z.enum(["low", "normal", "critical"]).default("normal").describe("Urgency hint"),
-        timeout_ms: z.number().int().min(0).max(60_000).default(5000).describe("Timeout in milliseconds"),
+        timeout_ms: z.number().int().min(0).max(60_000).default(5000),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -286,7 +282,7 @@ export function registerSystemTools(server: McpServer): void {
       description: "List systemd user services (and optionally system services).",
       inputSchema: z.strictObject({
         scope: z.enum(["user", "system"]).default("user").describe("Which systemd manager to query"),
-        filter: z.string().optional().describe("Optional substring filter"),
+        filter: z.string().optional(),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -310,7 +306,7 @@ export function registerSystemTools(server: McpServer): void {
         service: z.string().min(1).max(200).describe("Service unit name, e.g. waybar.service"),
         action: z.enum(["start", "stop", "restart", "enable", "disable", "status"]).describe("Action to perform"),
         scope: z.enum(["user", "system"]).default("user").describe("Which systemd manager to use"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },

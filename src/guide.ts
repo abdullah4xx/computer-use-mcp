@@ -16,6 +16,8 @@ export const SERVER_INSTRUCTIONS = [
   "9. Capture and file-transfer tools (screenshots, video, open_path, move_file, verify_transfer) use the same human/agent input guards; missing helpers report DEPENDENCY_MISSING.",
   "10. Call get_guide for the full behavior and settings reference.",
   "11. operator_action provides a normalized action vocabulary; use operator_actions to list canonical names and verify:true for honest before/after change reporting.",
+  "12. Prefer window_layout and file_ops for window/workspace and file commands; each is one action-based schema over the same audited handlers.",
+  "13. Use operator_sequence({steps:[...]}) to run up to 20 GUI actions in one call; it still checks the user is idle before each step.",
 ].join("\n");
 
 export const FULL_GUIDE = [
@@ -30,6 +32,8 @@ export const FULL_GUIDE = [
   "- Typos are off by default. Opt in with type_text({humanize_errors:true}) or COMPUTER_USE_HUMAN_TYPOS=1; the final text is always exact.",
   "- COMPUTER_USE_PERSONA=careful|average|fast|relaxed and COMPUTER_USE_SEED=<integer> make motion reproducible; COMPUTER_USE_PATH_MODEL=minjerk uses the older, tighter path and 'curved' uses a deterministic cubic Bezier with endpoint-tapered jitter.",
   "- operator_action maps UI-TARS-style aliases to the guarded input engines, binds to a strict window, accepts normalized 0..1000 points, and returns success/effect/error. operator_actions lists the canonical registry.",
+  "- operator_sequence runs up to 20 operator actions in one tool call and returns per-step success/effect. Use it for multi-step GUI work instead of separate calls; stop_on_error defaults to true and stop_on_no_change stops when verification finds no visible change.",
+  "- window_layout groups list/active/focus/fullscreen/floating/center/resize/close/kill/move plus workspace list/switch/rename. file_ops groups list/read/write/copy/delete/info/open/move/mkdir/trash/verify. Both dispatch through the original schemas and handlers, so guards and audit entries are unchanged.",
   "- With operator_action({verify:true}), equal before/after frame hashes add 'no_visible_change'; use include_cursor:true to verify cursor movement itself.",
   "- Real-data v4 activates only after a local recording: COMPUTER_USE_CONFIG_DIR/corpus.json for mouse strokes and data/typing-model.json for Aalto typing aggregates; otherwise v3 parametric models remain.",
   "- COMPUTER_USE_POINTER_MODE=relative enables experimental F1 relative motion with poll-rate planning and scale correction; the default absolute path is used otherwise and after two failed convergence checks.",

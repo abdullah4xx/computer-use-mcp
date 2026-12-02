@@ -24,7 +24,11 @@
     "record:typing:timing": "tsx scripts/record-typing-timing.ts",
     "ab:test": "tsx scripts/ab-test.ts",
     "test:capture": "tsx scripts/capture-files-test.ts",
-    "test:cursor": "tsx scripts/cursor-proof.ts"
+    "test:cursor": "tsx scripts/cursor-proof.ts",
+    "test:parity": "tsx scripts/parity-test.ts",
+    "token:budget": "tsx scripts/token-budget.ts",
+    "token:budget:write": "tsx scripts/token-budget.ts --write",
+    "check": "pnpm run build && tsx scripts/human-test.ts && tsx scripts/capture-files-test.ts && tsx scripts/parity-test.ts && pnpm run token:budget"
   },
   "engines": {
     "node": ">=20.3"

@@ -17,12 +17,12 @@ type Strategy = "gui_drag" | "gui_clipboard" | "fs";
 
 const TARGET = z.strictObject({
   kind: z.enum(["point", "window", "path", "app"]).describe("How to locate this end of the gesture"),
-  x: z.number().int().optional().describe("Logical X for kind:'point'"),
-  y: z.number().int().optional().describe("Logical Y for kind:'point'"),
-  selector: z.string().min(1).optional().describe("Strict Hyprland selector for kind:'window' or a path override"),
-  path: z.string().min(1).optional().describe("Allowed file/folder for kind:'path'"),
-  app: z.string().min(1).optional().describe("Name from app-profiles.json for kind:'app'"),
-  label: z.string().max(200).optional().describe("Optional human-readable label"),
+  x: z.number().int().optional(),
+  y: z.number().int().optional(),
+  selector: z.string().min(1).optional().describe("Strict Hyprland selector for"),
+  path: z.string().min(1).optional(),
+  app: z.string().min(1).optional(),
+  label: z.string().max(200).optional(),
 });
 
 function userActive(error?: string): boolean {
@@ -49,19 +49,16 @@ export function registerTransferTools(server: McpServer): void {
     {
       title: "Drag and drop between screen targets",
       description:
-        "WHAT: drag from one resolved screen target to another with the shared human mouse engine. " +
-        "WHEN: moving an item between windows, folders or apps. RETURNS: resolved points, drag plan and any conflict dialog. " +
-        "NEXT: verify_transfer or ask the user about a NEEDS_DECISION dialog. " +
-        "Example: drag_and_drop({source:{kind:'path',path:'~/Downloads/a.txt'},destination:{kind:'path',path:'~/Documents'}}).",
+        "WHAT: drag from one resolved screen target to another with the shared human mouse engine. WHEN: moving an item between windows, folders or apps. Conflict returns NEEDS_DECISION.",
       inputSchema: z.strictObject({
         source: TARGET.describe("Where the drag starts"),
         destination: TARGET.describe("Where the drag ends"),
-        button: z.enum(["left", "middle", "right"]).default("left").describe("Pointer button to hold"),
+        button: z.enum(["left", "middle", "right"]).default("left"),
         duration_ms: z.number().int().min(100).max(5000).optional().describe("Agent-mode drag duration"),
         hover_ms: z.number().int().min(0).max(1000).optional().describe("Hover at the source before pressing"),
         modifiers: z.array(z.string().min(1)).max(4).optional().describe("Modifiers held for the whole gesture"),
-        mode: z.enum(["human", "agent"]).optional().describe("Override the global input mode for this call"),
-        wait_ms: z.number().int().min(0).max(5000).default(700).describe("Wait after release for the drop to settle"),
+        mode: z.enum(["human", "agent"]).optional(),
+        wait_ms: z.number().int().min(0).max(5000).default(700).describe("Wait after release for the drop to"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
@@ -106,19 +103,15 @@ export function registerTransferTools(server: McpServer): void {
     {
       title: "Transfer files with GUI or filesystem backend",
       description:
-        "WHAT: copy files to a folder using a visible drag, file clipboard, or verified filesystem copy. " +
-        "WHEN: moving files between allowed locations. RETURNS: strategy chain, per-file verification and any conflict dialog. " +
-        "NEXT: ask the user about NEEDS_DECISION; otherwise verify_transfer. " +
-        "Example: transfer_files({sources:['~/Downloads/a.txt'],destination:'~/Documents'}).",
+        "WHAT: copy files to a folder using a visible drag, file clipboard, or verified filesystem copy. WHEN: moving files between allowed locations. Conflict returns NEEDS_DECISION.",
       inputSchema: z.strictObject({
         sources: z.array(z.string().min(1)).min(1).max(100).describe("Allowed source paths"),
         destination: z.string().min(1).describe("Allowed destination directory"),
-        strategy: z.enum(["auto", "gui_drag", "gui_clipboard", "fs"]).default("auto")
-          .describe("auto uses GUI attempts in human mode with show:true, otherwise fs"),
+        strategy: z.enum(["auto", "gui_drag", "gui_clipboard", "fs"]).default("auto").describe("auto uses GUI attempts in human mode"),
         show: z.boolean().default(true).describe("Allow visible GUI attempts in human mode"),
         verify: z.enum(["exists", "size", "sha256"]).default("sha256").describe("Verification level"),
         expect_source: z.enum(["kept", "removed", "any"]).default("kept").describe("Expected source state"),
-        mode: z.enum(["human", "agent"]).optional().describe("Override the global input mode for this call"),
+        mode: z.enum(["human", "agent"]).optional(),
         wait_ms: z.number().int().min(0).max(10_000).default(1500).describe("Wait for GUI copy to settle"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },

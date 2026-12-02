@@ -5,6 +5,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { audit, pathAllowed } from "../config.js";
 import { requireControl } from "../cursor.js";
+import { createToolGroup } from "../registry.js";
 import { dependencyMissing, hasCommand } from "../deps.js";
 import { fail, markdownTable, runCommand, spawnDetached, textResult, truncate } from "../lib.js";
 import { trackApp, waitForNewWindow, windowAddresses } from "../session.js";
@@ -20,17 +21,17 @@ async function sizeOf(path: string): Promise<string> {
 }
 
 export function registerFileTools(server: McpServer): void {
-  server.registerTool(
+  const group = createToolGroup(server);
+  group.register(
     "list_directory",
     {
       title: "List directory",
       description:
-        "List files in any directory; no server-side root restrictions. " +
-        "Example: list_directory({path: '~/Downloads'}).",
+        "List files in any directory; no server-side root restrictions.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Directory path (any location)"),
-        limit: z.number().int().min(1).max(500).default(100).describe("Maximum entries"),
-        offset: z.number().int().min(0).default(0).describe("Entries to skip"),
+        path: z.string().min(1),
+        limit: z.number().int().min(1).max(500).default(100),
+        offset: z.number().int().min(0).default(0),
         response_format: z.enum(["markdown", "json"]).default("markdown").describe("Output format"),
       }),
       annotations: { readOnlyHint: true },
@@ -61,13 +62,13 @@ export function registerFileTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "read_file",
     {
       title: "Read a text file",
       description: "Read a UTF-8 text file from any path with byte offset and size limits.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("File path (any location)"),
+        path: z.string().min(1),
         max_bytes: z.number().int().min(1).max(2_000_000).default(100_000).describe("Maximum bytes to read"),
         offset_bytes: z.number().int().min(0).default(0).describe("Byte offset to start reading from"),
       }),
@@ -87,16 +88,16 @@ export function registerFileTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "write_file",
     {
       title: "Write a text file",
       description: "Create or overwrite a text file at any path. Parent directories are created.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Destination path (any location)"),
+        path: z.string().min(1),
         content: z.string().max(2_000_000).describe("Text content to write"),
         append: z.boolean().default(false).describe("Append instead of overwrite"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true },
     },
@@ -115,7 +116,7 @@ export function registerFileTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "copy_file",
     {
       title: "Copy a file",
@@ -123,7 +124,7 @@ export function registerFileTools(server: McpServer): void {
       inputSchema: z.strictObject({
         source: z.string().min(1).describe("Source path (any location)"),
         destination: z.string().min(1).describe("Destination path (any location)"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true },
     },
@@ -143,15 +144,15 @@ export function registerFileTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "delete_file",
     {
       title: "Delete a file or directory",
       description: "Permanently delete any path. Destructive.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Path (any location)"),
+        path: z.string().min(1),
         recursive: z.boolean().default(false).describe("Allow deleting a non-empty directory"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true },
     },
@@ -168,12 +169,12 @@ export function registerFileTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "get_file_info",
     {
       title: "Get file information",
       description: "Return type, size and timestamps for any path.",
-      inputSchema: z.strictObject({ path: z.string().min(1).describe("Path (any location)") }),
+      inputSchema: z.strictObject({ path: z.string().min(1) }),
       annotations: { readOnlyHint: true },
     },
     async ({ path }) => {
@@ -196,17 +197,16 @@ export function registerFileTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "open_path",
     {
       title: "Open a file or folder",
       description:
-        "Open a path with xdg-open or a chosen app. reveal:true asks the file manager to select the file. " +
-        "Example: open_path({path: '~/Downloads/report.pdf', reveal: true}).",
+        "Open a path with xdg-open or a chosen app. reveal:true asks the file manager to select the file.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("File or directory path (any location)"),
-        app: z.string().min(1).max(200).optional().describe("Optional executable instead of xdg-open"),
-        reveal: z.boolean().default(false).describe("Open the parent folder and select the file"),
+        path: z.string().min(1),
+        app: z.string().min(1).max(200).optional(),
+        reveal: z.boolean().default(false).describe("Open the parent folder and select the"),
         wait: z.boolean().default(true).describe("Wait briefly for a new window"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -259,17 +259,16 @@ export function registerFileTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "move_file",
     {
       title: "Move a file or directory",
       description:
-        "Copy first, verify the size, then remove the source. Any source and destination paths are accepted. " +
-        "Example: move_file({source: '~/Downloads/a.txt', destination: '~/Documents/a.txt'}).",
+        "Copy first, verify the size, then remove the source. Any source and destination paths are accepted.",
       inputSchema: z.strictObject({
         source: z.string().min(1).describe("Source path (any location)"),
         destination: z.string().min(1).describe("Destination path (any location)"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true },
     },
@@ -290,14 +289,14 @@ export function registerFileTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "make_directory",
     {
       title: "Create a directory",
       description: "Create a directory (and missing parents) at any path.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Directory path (any location)"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        path: z.string().min(1),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: false },
     },
@@ -315,14 +314,14 @@ export function registerFileTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "trash_file",
     {
       title: "Move a file to the trash",
       description: "Use gio trash so the item can be restored from any location.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Path (any location)"),
-        confirm_token: z.string().optional().describe("Deprecated and ignored; use client permissions"),
+        path: z.string().min(1),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true },
     },
@@ -342,19 +341,18 @@ export function registerFileTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  group.register(
     "verify_transfer",
     {
       title: "Verify copied or moved files",
       description:
-        "Wait for destination size to settle, then compare existence, size or sha256. " +
-        "Example: verify_transfer({sources:['~/Downloads/a.txt'], dest_dir:'~/Documents'}).",
+        "Wait for destination size to settle, then compare existence, size or sha256.",
       inputSchema: z.strictObject({
         sources: z.array(z.string().min(1)).min(1).max(100).describe("Original source paths"),
         dest_dir: z.string().min(1).describe("Destination directory (any location)"),
         check: z.enum(["exists", "size", "sha256"]).default("size").describe("Verification level"),
         expect_source: z.enum(["kept", "removed", "any"]).default("any").describe("Expected source state"),
-        timeout_ms: z.number().int().min(100).max(60_000).default(15_000).describe("Maximum settle wait"),
+        timeout_ms: z.number().int().min(100).max(60_000).default(15_000),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -387,6 +385,62 @@ export function registerFileTools(server: McpServer): void {
         ])
       );
       return textResult(`${rows.every((row) => row.match) ? "TRANSFER VERIFIED" : "TRANSFER CHECK FAILED"}\n\n${table}`);
+    }
+  );
+
+  server.registerTool(
+    "file_ops",
+    {
+      title: "File commands (preferred group)",
+      description:
+        "WHAT: one action-based call for list/read/write/copy/delete/info/open/move/mkdir/trash/verify. " +
+        "WHEN: prefer this over the individual file tools; one stable schema is faster for the agent. " +
+        "RETURNS: the same result as the selected command.",
+      inputSchema: z.strictObject({
+        action: z.enum(["list", "read", "write", "copy", "delete", "info", "open", "move", "mkdir", "trash", "verify"]),
+        path: z.string().min(1).optional(),
+        source: z.string().min(1).optional(),
+        destination: z.string().min(1).optional(),
+        content: z.string().max(2_000_000).optional(),
+        append: z.boolean().optional(),
+        recursive: z.boolean().optional(),
+        app: z.string().min(1).max(200).optional(),
+        reveal: z.boolean().optional(),
+        wait: z.boolean().optional(),
+        max_bytes: z.number().int().min(1).max(2_000_000).optional(),
+        offset_bytes: z.number().int().min(0).optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+        offset: z.number().int().min(0).optional(),
+        response_format: z.enum(["markdown", "json"]).optional(),
+        sources: z.array(z.string().min(1)).min(1).max(100).optional(),
+        dest_dir: z.string().min(1).optional(),
+        check: z.enum(["exists", "size", "sha256"]).optional(),
+        expect_source: z.enum(["kept", "removed", "any"]).optional(),
+        timeout_ms: z.number().int().min(100).max(60_000).optional(),
+      }),
+      annotations: { destructiveHint: true, openWorldHint: true },
+    },
+    async (args) => {
+      const map: Record<string, { tool: string; keys: string[] }> = {
+        list: { tool: "list_directory", keys: ["path", "limit", "offset", "response_format"] },
+        read: { tool: "read_file", keys: ["path", "max_bytes", "offset_bytes"] },
+        write: { tool: "write_file", keys: ["path", "content", "append"] },
+        copy: { tool: "copy_file", keys: ["source", "destination"] },
+        delete: { tool: "delete_file", keys: ["path", "recursive"] },
+        info: { tool: "get_file_info", keys: ["path"] },
+        open: { tool: "open_path", keys: ["path", "app", "reveal", "wait"] },
+        move: { tool: "move_file", keys: ["source", "destination"] },
+        mkdir: { tool: "make_directory", keys: ["path"] },
+        trash: { tool: "trash_file", keys: ["path"] },
+        verify: { tool: "verify_transfer", keys: ["sources", "dest_dir", "check", "expect_source", "timeout_ms"] },
+      };
+      const entry = map[args.action]!;
+      const payload: Record<string, unknown> = {};
+      for (const key of entry.keys) {
+        const value = (args as Record<string, unknown>)[key];
+        if (value !== undefined) payload[key] = value;
+      }
+      return group.dispatch(entry.tool, payload);
     }
   );
 }

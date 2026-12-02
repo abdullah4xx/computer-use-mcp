@@ -253,9 +253,7 @@ export function registerFileClipboardTools(server: McpServer): void {
     {
       title: "Copy file URIs to clipboard",
       description:
-        "WHAT: copy one or more files as a text/uri-list selection. WHEN: build a file clipboard for pasting into a file manager or app. " +
-        "RETURNS: URIs, backend and verification result. NEXT: call fm_paste or paste_here. " +
-        "Example: copy_files_to_clipboard({paths:['~/Downloads/ملف (1).txt']}).",
+        "WHAT: copy one or more files as a text/uri-list selection. WHEN: build a file clipboard for pasting into a file manager or app.",
       inputSchema: z.strictObject({
         paths: z.array(z.string().min(1)).min(1).max(100).describe("Allowed file paths"),
         selection: z.enum(["clipboard", "primary"]).default("clipboard").describe("Which Wayland selection to write"),
@@ -288,13 +286,11 @@ export function registerFileClipboardTools(server: McpServer): void {
     {
       title: "Navigate a file manager",
       description:
-        "WHAT: open a folder (or reveal a file) in the desktop file manager. WHEN: before selecting or pasting files at a destination. " +
-        "RETURNS: method, new window and focused selector. NEXT: fm_select, fm_paste or transfer_files. " +
-        "Example: fm_navigate({path:'~/Downloads'}).",
+        "WHAT: open a folder (or reveal a file) in the desktop file manager. WHEN: before selecting or pasting files at a destination.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Allowed folder or file path"),
-        reveal: z.boolean().default(false).describe("Select a file instead of opening only its folder"),
-        window: z.string().min(1).default("activewindow").describe("Window to focus afterwards, or activewindow"),
+        path: z.string().min(1),
+        reveal: z.boolean().default(false).describe("Select a file instead of opening only"),
+        window: z.string().min(1).default("activewindow"),
         wait_ms: z.number().int().min(0).max(10_000).default(2500).describe("Maximum wait for a new window"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -348,12 +344,10 @@ export function registerFileClipboardTools(server: McpServer): void {
     {
       title: "Select files in a file manager",
       description:
-        "WHAT: select existing files in a file manager window. WHEN: before copy, cut, rename or drag. " +
-        "RETURNS: selected paths and whether a window was opened. NEXT: fm_copy_selected or fm_cut_selected. " +
-        "Example: fm_select({paths:['~/Downloads/a.txt','~/Downloads/b.txt']}).",
+        "WHAT: select existing files in a file manager window. WHEN: before copy, cut, rename or drag.",
       inputSchema: z.strictObject({
         paths: z.array(z.string().min(1)).min(1).max(100).describe("Allowed file paths to select"),
-        window: z.string().min(1).default("activewindow").describe("Window to focus afterwards, or activewindow"),
+        window: z.string().min(1).default("activewindow"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -390,12 +384,10 @@ export function registerFileClipboardTools(server: McpServer): void {
     {
       title: "Copy selected files",
       description:
-        "WHAT: press Ctrl+C in a file manager and read its file URIs. WHEN: after fm_select or a manual selection. " +
-        "RETURNS: copied paths from the clipboard. NEXT: fm_navigate then fm_paste. " +
-        "Example: fm_copy_selected({window:'class:nautilus'}).",
+        "WHAT: press Ctrl+C in a file manager and read its file URIs. WHEN: after fm_select or a manual selection.",
       inputSchema: z.strictObject({
-        window: z.string().min(1).default("activewindow").describe("Hyprland file-manager selector"),
-        mode: z.enum(["human", "agent"]).optional().describe("Override the global input mode for this call"),
+        window: z.string().min(1).default("activewindow"),
+        mode: z.enum(["human", "agent"]).optional(),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -423,12 +415,10 @@ export function registerFileClipboardTools(server: McpServer): void {
     {
       title: "Cut selected files",
       description:
-        "WHAT: press Ctrl+X in a file manager and read its file URIs. WHEN: moving files through the GUI. " +
-        "RETURNS: cut paths from the clipboard. NEXT: fm_navigate then fm_paste. " +
-        "Example: fm_cut_selected({window:'class:nautilus'}).",
+        "WHAT: press Ctrl+X in a file manager and read its file URIs. WHEN: moving files through the GUI.",
       inputSchema: z.strictObject({
-        window: z.string().min(1).default("activewindow").describe("Hyprland file-manager selector"),
-        mode: z.enum(["human", "agent"]).optional().describe("Override the global input mode for this call"),
+        window: z.string().min(1).default("activewindow"),
+        mode: z.enum(["human", "agent"]).optional(),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -456,13 +446,11 @@ export function registerFileClipboardTools(server: McpServer): void {
     {
       title: "Paste files in a file manager",
       description:
-        "WHAT: press Ctrl+V in a file manager. WHEN: after copy_files_to_clipboard, fm_copy_selected or fm_cut_selected. " +
-        "RETURNS: paste result or NEEDS_DECISION when a conflict dialog appears. NEXT: verify_transfer. " +
-        "Example: fm_paste({window:'class:nautilus'}).",
+        "WHAT: press Ctrl+V in a file manager. WHEN: after copy_files_to_clipboard, fm_copy_selected or fm_cut_selected. Conflict returns NEEDS_DECISION.",
       inputSchema: z.strictObject({
-        window: z.string().min(1).default("activewindow").describe("Hyprland file-manager selector"),
+        window: z.string().min(1).default("activewindow"),
         wait_ms: z.number().int().min(0).max(5000).default(700).describe("Wait for the copy to start"),
-        mode: z.enum(["human", "agent"]).optional().describe("Override the global input mode for this call"),
+        mode: z.enum(["human", "agent"]).optional(),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
@@ -482,14 +470,12 @@ export function registerFileClipboardTools(server: McpServer): void {
     {
       title: "Create a folder in a file manager",
       description:
-        "WHAT: press Ctrl+Shift+N in a file manager and enter a folder name. WHEN: preparing a destination before a GUI paste. " +
-        "RETURNS: created path or NEEDS_DECISION on conflict. NEXT: fm_paste. " +
-        "Example: fm_new_folder({name:'Lockdown',window:'class:nautilus'}).",
+        "WHAT: press Ctrl+Shift+N in a file manager and enter a folder name. WHEN: preparing a destination before a GUI paste. Conflict returns NEEDS_DECISION.",
       inputSchema: z.strictObject({
-        name: z.string().min(1).max(200).describe("New folder name, not a path"),
-        window: z.string().min(1).default("activewindow").describe("Hyprland file-manager selector"),
-        parent: z.string().min(1).optional().describe("Optional allowed parent to verify the created folder"),
-        mode: z.enum(["human", "agent"]).optional().describe("Override the global input mode for this call"),
+        name: z.string().min(1).max(200),
+        window: z.string().min(1).default("activewindow"),
+        parent: z.string().min(1).optional().describe("Optional allowed parent to verify the"),
+        mode: z.enum(["human", "agent"]).optional(),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
@@ -526,14 +512,12 @@ export function registerFileClipboardTools(server: McpServer): void {
     {
       title: "Rename a file in a file manager",
       description:
-        "WHAT: select one file, press F2 and enter a new name. WHEN: renaming through the GUI instead of filesystem tools. " +
-        "RETURNS: expected new path or NEEDS_DECISION. NEXT: get_file_info or verify_transfer. " +
-        "Example: fm_rename({path:'~/Downloads/a.txt',name:'b.txt'}).",
+        "WHAT: select one file, press F2 and enter a new name. WHEN: renaming through the GUI instead of filesystem tools. Conflict returns NEEDS_DECISION.",
       inputSchema: z.strictObject({
-        path: z.string().min(1).describe("Allowed file path to rename"),
-        name: z.string().min(1).max(200).describe("New name, not a path"),
-        window: z.string().min(1).default("activewindow").describe("Hyprland file-manager selector"),
-        mode: z.enum(["human", "agent"]).optional().describe("Override the global input mode for this call"),
+        path: z.string().min(1),
+        name: z.string().min(1).max(200),
+        window: z.string().min(1).default("activewindow"),
+        mode: z.enum(["human", "agent"]).optional(),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
@@ -567,9 +551,7 @@ export function registerFileClipboardTools(server: McpServer): void {
     {
       title: "Read file clipboard",
       description:
-        "WHAT: read text/uri-list from the Wayland clipboard. WHEN: before pasting or debugging a failed file transfer. " +
-        "RETURNS: paths parsed from UTF-8 percent-encoded file URIs. NEXT: copy_files_to_clipboard or fm_paste. " +
-        "Example: get_file_clipboard({}).",
+        "WHAT: read text/uri-list from the Wayland clipboard. WHEN: before pasting or debugging a failed file transfer.",
       inputSchema: z.strictObject({
         selection: z.enum(["clipboard", "primary"]).default("clipboard").describe("Which Wayland selection to read"),
       }),

@@ -29,23 +29,22 @@ import {
 import { capture } from "./screen.js";
 import { focusSelector, windowRegion } from "./window.js";
 
-const MODE = z.enum(["human", "agent"]).optional()
-  .describe("Override the global input mode for this call only");
+const MODE = z.enum(["human", "agent"]).optional().describe("Override the global input mode for this");
 
 const TARGET = z.strictObject({
   kind: z.enum(["point", "window", "path", "app"]).describe("How to locate this target"),
-  x: z.number().int().optional().describe("Logical X for kind:'point'"),
-  y: z.number().int().optional().describe("Logical Y for kind:'point'"),
-  selector: z.string().min(1).optional().describe("Strict Hyprland selector for kind:'window'"),
-  path: z.string().min(1).optional().describe("Allowed file/folder for kind:'path'"),
-  app: z.string().min(1).optional().describe("Name from app-profiles.json for kind:'app'"),
-  label: z.string().max(200).optional().describe("Optional human-readable label"),
+  x: z.number().int().optional(),
+  y: z.number().int().optional(),
+  selector: z.string().min(1).optional().describe("Strict Hyprland selector for"),
+  path: z.string().min(1).optional(),
+  app: z.string().min(1).optional(),
+  label: z.string().max(200).optional(),
 });
 type TargetArgs = z.infer<typeof TARGET>;
 
 const POINT = z.strictObject({
-  x: z.number().int().describe("Logical X coordinate"),
-  y: z.number().int().describe("Logical Y coordinate"),
+  x: z.number().int(),
+  y: z.number().int(),
 });
 
 function userActive(error?: string): boolean {
@@ -152,9 +151,7 @@ export function registerGuiActionTools(server: McpServer): void {
     {
       title: "Select text by dragging",
       description:
-        "WHAT: drag from one screen target to another to highlight text. WHEN: before copy_selection or cut_selection. " +
-        "RETURNS: resolved start/end points and the human drag plan. NEXT: copy_selection, then paste_here. " +
-        "Example: select_text({from:{kind:'point',x:120,y:220},to:{kind:'point',x:520,y:220}}).",
+        "WHAT: drag from one screen target to another to highlight text. WHEN: before copy_selection or cut_selection.",
       inputSchema: z.strictObject({
         from: TARGET.describe("Start of the selection"),
         to: TARGET.describe("End of the selection"),
@@ -187,13 +184,11 @@ export function registerGuiActionTools(server: McpServer): void {
       {
         title: action === "copy" ? "Copy the current selection" : "Cut the current selection",
         description:
-          `WHAT: press Ctrl+${key.toUpperCase()} in the focused window. WHEN: after select_text or a manual selection. ` +
-          "RETURNS: clipboard byte count and, optionally, the untrusted text. NEXT: paste_here or copy_between_apps. " +
-          `Example: ${toolName}({window:'class:gedit', include_text:true}).`,
+          `WHAT: press Ctrl+${key.toUpperCase()} in the focused window. WHEN: after select_text or a manual selection.`,
         inputSchema: z.strictObject({
-          window: z.string().min(1).default("activewindow").describe("Hyprland selector for the focused app"),
+          window: z.string().min(1).default("activewindow"),
           selection: z.enum(["clipboard", "primary"]).default("clipboard").describe("Which selection to read back"),
-          include_text: z.boolean().default(false).describe("Include the copied text in the untrusted result"),
+          include_text: z.boolean().default(false).describe("Include the copied text in the"),
           wait_ms: z.number().int().min(0).max(5000).default(350).describe("Wait for the selection owner to update"),
           choices: z.number().int().min(1).max(64).default(1).describe("Optional Hick-Hyman choice count"),
           context: z.string().max(200).optional().describe("Optional stable app|role|element key"),
@@ -231,14 +226,12 @@ export function registerGuiActionTools(server: McpServer): void {
     {
       title: "Paste into the focused target",
       description:
-        "WHAT: optionally click a target and press Ctrl+V. WHEN: after copy_selection, cut_selection or when text is supplied. " +
-        "RETURNS: target point and whether a temporary clipboard was restored. NEXT: read the screen or verify_transfer for files. " +
-        "Example: paste_here({target:{kind:'point',x:400,y:300}, text:'مرحبا'}).",
+        "WHAT: optionally click a target and press Ctrl+V. WHEN: after copy_selection, cut_selection or when text is supplied.",
       inputSchema: z.strictObject({
-        target: TARGET.optional().describe("Optional target to focus with a click before pasting"),
-        text: z.string().max(100_000).optional().describe("Optional text to place on the clipboard just for this paste"),
-        window: z.string().min(1).default("activewindow").describe("Window used when no click target is given"),
-        paste_modifiers: z.string().max(40).optional().describe("Override ctrl with e.g. 'ctrl shift' for terminals"),
+        target: TARGET.optional().describe("Optional target to focus with a click"),
+        text: z.string().max(100_000).optional(),
+        window: z.string().min(1).default("activewindow"),
+        paste_modifiers: z.string().max(40).optional().describe("Override ctrl with e.g. 'ctrl shift'"),
         wait_ms: z.number().int().min(0).max(5000).default(500).describe("Wait after paste before restoring text"),
         choices: z.number().int().min(1).max(64).default(1).describe("Optional Hick-Hyman choice count"),
         context: z.string().max(200).optional().describe("Optional stable app|role|element key"),
@@ -295,18 +288,16 @@ export function registerGuiActionTools(server: McpServer): void {
     {
       title: "Copy text from one app to another",
       description:
-        "WHAT: select and copy in a source app, then paste into a destination app. WHEN: moving text across windows. " +
-        "RETURNS: bytes copied, selection method and optional untrusted text. NEXT: read the destination screen. " +
-        "Example: copy_between_apps({source_window:'class:gedit', destination_window:'class:firefox', from:{kind:'point',x:80,y:120}, to:{kind:'point',x:500,y:120}}).",
+        "WHAT: select and copy in a source app, then paste into a destination app. WHEN: moving text across windows.",
       inputSchema: z.strictObject({
-        source_window: z.string().min(1).describe("Strict Hyprland selector for the source app"),
-        destination_window: z.string().min(1).describe("Strict Hyprland selector for the destination app"),
+        source_window: z.string().min(1).describe("Strict Hyprland selector for the source"),
+        destination_window: z.string().min(1).describe("Strict Hyprland selector for the"),
         selection: z.enum(["drag", "all", "triple_click"]).default("drag").describe("How to select the source text"),
         from: TARGET.optional().describe("Selection start for drag or triple_click"),
         to: TARGET.optional().describe("Selection end for drag"),
-        click_destination: z.boolean().default(true).describe("Click the destination point before pasting when provided"),
-        paste_modifiers: z.string().max(40).optional().describe("Override ctrl with e.g. 'ctrl shift' for terminals"),
-        include_text: z.boolean().default(false).describe("Include the copied text in the untrusted result"),
+        click_destination: z.boolean().default(true).describe("Click the destination point before"),
+        paste_modifiers: z.string().max(40).optional().describe("Override ctrl with e.g. 'ctrl shift'"),
+        include_text: z.boolean().default(false).describe("Include the copied text in the"),
         wait_ms: z.number().int().min(0).max(5000).default(450).describe("Wait for clipboard and paste to settle"),
         mode: MODE,
       }),
@@ -385,12 +376,10 @@ export function registerGuiActionTools(server: McpServer): void {
     {
       title: "Open a context menu",
       description:
-        "WHAT: right-click a resolved target. WHEN: opening a menu without guessing an item. " +
-        "RETURNS: clicked point and optional untrusted OCR of the menu. NEXT: mouse_click a visible item coordinates. " +
-        "Example: context_menu({target:{kind:'point',x:300,y:400}, ocr_menu:true}).",
+        "WHAT: right-click a resolved target. WHEN: opening a menu without guessing an item.",
       inputSchema: z.strictObject({
         target: TARGET.describe("Where to right-click"),
-        button: z.enum(["right", "left", "middle"]).default("right").describe("Button to use for the menu"),
+        button: z.enum(["right", "left", "middle"]).default("right"),
         ocr_menu: z.boolean().default(false).describe("Read the opened menu with OCR"),
         menu_size: z.number().int().min(100).max(800).default(400).describe("Square OCR area around the click"),
         choices: z.number().int().min(1).max(64).default(1).describe("Optional Hick-Hyman choice count"),
@@ -447,13 +436,11 @@ export function registerGuiActionTools(server: McpServer): void {
     {
       title: "Hover a target without clicking",
       description:
-        "WHAT: move the pointer to a target and dwell there. WHEN: revealing a tooltip or checking a link before clicking. " +
-        "RETURNS: resolved point, dwell duration and any motion fallback. NEXT: mouse_click or context_menu. " +
-        "Example: hover({target:{kind:'point',x:640,y:300}, dwell_ms:600}).",
+        "WHAT: move the pointer to a target and dwell there. WHEN: revealing a tooltip or checking a link before clicking.",
       inputSchema: z.strictObject({
         target: TARGET.describe("Target to hover"),
         dwell_ms: z.number().int().min(0).max(5000).default(500).describe("Time to stay at the target"),
-        move_back: z.boolean().default(false).describe("Return to the original pointer position after the dwell"),
+        move_back: z.boolean().default(false).describe("Return to the original pointer position"),
         mode: MODE,
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -488,14 +475,11 @@ export function registerGuiActionTools(server: McpServer): void {
     {
       title: "Select several items with a modifier",
       description:
-        "WHAT: click several resolved targets while holding Ctrl, Shift, Alt or Super. WHEN: selecting multiple files or rows. " +
-        "RETURNS: points clicked and modifier used. NEXT: copy_selection, cut_selection or transfer_files. " +
-        "Example: multi_select({targets:[{kind:'point',x:100,y:200},{kind:'point',x:100,y:240}]}).",
+        "WHAT: click several resolved targets while holding Ctrl, Shift, Alt or Super. WHEN: selecting multiple files or rows.",
       inputSchema: z.strictObject({
         targets: z.array(TARGET).min(2).max(64).describe("Targets to click in order"),
-        modifier: z.enum(["ctrl", "shift", "alt", "super", "none"]).default("ctrl")
-          .describe("Modifier held for the whole sequence; none clicks normally"),
-        window: z.string().min(1).optional().describe("Strict selector to focus before selecting"),
+        modifier: z.enum(["ctrl", "shift", "alt", "super", "none"]).default("ctrl").describe("Modifier held for the whole sequence"),
+        window: z.string().min(1).optional(),
         context: z.string().max(200).optional().describe("Optional stable app|role|element key"),
         mode: MODE,
       }),
@@ -545,15 +529,13 @@ export function registerGuiActionTools(server: McpServer): void {
     {
       title: "Set a slider by dragging",
       description:
-        "WHAT: drag a slider handle from its current value to a target value. WHEN: changing volume, zoom or any linear control. " +
-        "RETURNS: old/new percentages and points. NEXT: read the app or press_key to confirm. " +
-        "Example: set_slider({window:'class:pavucontrol', value:70, current:30}).",
+        "WHAT: drag a slider handle from its current value to a target value. WHEN: changing volume, zoom or any linear control.",
       inputSchema: z.strictObject({
-        window: z.string().min(1).optional().describe("Window containing the slider"),
+        window: z.string().min(1).optional(),
         region: z.strictObject({
           x: z.number().int(), y: z.number().int(),
           width: z.number().int().min(10), height: z.number().int().min(10),
-        }).optional().describe("Explicit slider bounding box when no window is given"),
+        }).optional().describe("Explicit slider bounding box when no"),
         value: z.number().int().min(0).max(100).describe("Target percentage"),
         current: z.number().int().min(0).max(100).default(50).describe("Current slider percentage"),
         orientation: z.enum(["horizontal", "vertical"]).default("horizontal").describe("Slider direction"),
@@ -599,15 +581,13 @@ export function registerGuiActionTools(server: McpServer): void {
     {
       title: "Draw a pointer path",
       description:
-        "WHAT: drag through a sequence of points with the shared human mouse engine. WHEN: drawing, lassoing or freehand gestures. " +
-        "RETURNS: completed segments, modifiers and optional screen recording path. NEXT: read the screen or annotate_image. " +
-        "Example: draw_path({points:[{x:100,y:100},{x:200,y:140},{x:320,y:120}], record:true}).",
+        "WHAT: drag through a sequence of points with the shared human mouse engine. WHEN: drawing, lassoing or freehand gestures.",
       inputSchema: z.strictObject({
         points: z.array(POINT).min(2).max(64).describe("Ordered points to drag through"),
-        button: z.enum(["left", "middle", "right"]).default("left").describe("Button held for the whole path"),
+        button: z.enum(["left", "middle", "right"]).default("left"),
         modifiers: z.array(z.string().min(1)).max(4).optional().describe("Modifiers held for the whole path"),
         duration_ms: z.number().int().min(0).max(3000).default(300).describe("Duration per segment in agent mode"),
-        record: z.boolean().default(false).describe("Record the screen while the path is drawn"),
+        record: z.boolean().default(false).describe("Record the screen while the path is"),
         mode: MODE,
         wait_ms: z.number().int().min(0).max(5000).default(150).describe("Wait after the last segment"),
       }),
@@ -661,15 +641,12 @@ export function registerGuiActionTools(server: McpServer): void {
     {
       title: "Resize a window by dragging an edge",
       description:
-        "WHAT: drag a window side or corner to a target width/height. WHEN: making room without maximizing. " +
-        "RETURNS: before/after geometry and optional screen recording path. NEXT: list_windows or take_screenshot to confirm. " +
-        "Example: resize_by_drag({window:'address:0x123', edge:'e', width_ratio:0.7}).",
+        "WHAT: drag a window side or corner to a target width/height. WHEN: making room without maximizing.",
       inputSchema: z.strictObject({
-        window: z.string().min(1).describe("Strict Hyprland window selector"),
+        window: z.string().min(1),
         edge: z.enum(["n", "s", "e", "w", "ne", "nw", "se", "sw", "top", "bottom", "left", "right",
           "top_left", "top_right", "bottom_left", "bottom_right"]).describe("Side or corner to drag"),
-        width_ratio: z.number().min(0.1).max(1).default(0.65)
-          .describe("Target fraction of monitor width; 1 fills the monitor"),
+        width_ratio: z.number().min(0.1).max(1).default(0.65).describe("Target fraction of monitor width; 1"),
         height_px: z.number().int().min(120).max(4000).optional().describe("Target height for vertical edges"),
         record: z.boolean().default(false).describe("Record the screen while resizing"),
         mode: MODE,

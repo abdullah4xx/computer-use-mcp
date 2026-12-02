@@ -16,8 +16,11 @@ environment variables.
 
 ## Tools
 
-97 tools covering input, screen, windows/workspaces, clipboard, media, system,
-files, captures, recordings, GUI actions, operator actions, file-manager transfers and safety. The rotating JSONL audit log lives at
+101 tools covering input, screen, windows/workspaces, clipboard, media, system,
+files, captures, recordings, GUI actions, operator actions, grouped commands,
+file-manager transfers and safety. Prefer the grouped tools (`window_layout`,
+`file_ops`) and `operator_sequence` for multi-step work; they reduce agent
+round trips while keeping the same audited handlers. The rotating JSONL audit log lives at
 `~/.config/computer-use-mcp/audit.jsonl`; human-readable change notes in
 `~/editagent` are opt-in with `COMPUTER_USE_EDITAGENT=1`.
 
@@ -118,6 +121,35 @@ an explicit end point (`end_point` or `x2/y2`); a drag without a destination is
 refused. The canonical registry now covers `mouse_move, click, double_click,
 right_click, middle_click, mouse_down, mouse_up, drag, select, scroll, type,
 press, hotkey, screenshot, wait`.
+
+## Grouped commands and one-call sequences
+
+`operator_sequence` runs up to 20 GUI actions in a single tool call, so the agent
+does not pay a round trip for every click or key press. Each step still checks
+that the user is idle before sending input, and the result reports per-step
+success/effect (plus screenshots when a step captures one).
+
+```js
+operator_sequence({steps: [
+  {action: "click", point: [420, 180], normalized: true, window: "class:firefox"},
+  {action: "type", text: "computer use", window: "class:firefox"},
+  {action: "press", keys: ["ctrl", "enter"], window: "class:firefox"},
+  {action: "wait", seconds: 1},
+  {action: "screenshot", save_path: "~/Pictures/result.png"}
+]})
+```
+
+`window_layout` and `file_ops` merge the common window/workspace and file
+commands behind one action-based schema each. They dispatch through the same
+schemas, handlers, idle guards and audit entries as the individual tools, so
+existing calls remain valid while new work needs fewer tool choices.
+
+```js
+window_layout({action: "focus", selector: "class:firefox"})
+window_layout({action: "move", selector: "address:0x123", workspace: 2})
+file_ops({action: "list", path: "~/Downloads", limit: 20})
+file_ops({action: "copy", source: "~/Downloads/a.txt", destination: "~/Documents/a.txt"})
+```
 
 The human text pipeline is expressed through the operator: `select` performs the
 human-like text-selection drag, then `hotkey` with `keys:["ctrl","c"]` copies and

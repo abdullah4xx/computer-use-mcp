@@ -22,10 +22,10 @@ import { windowRegion } from "./window.js";
 
 const FORMAT = z.enum(["png", "jpeg"]);
 const REGION = z.strictObject({
-  x: z.number().int().describe("Region left coordinate in logical pixels"),
-  y: z.number().int().describe("Region top coordinate in logical pixels"),
-  width: z.number().int().min(1).describe("Region width in logical pixels"),
-  height: z.number().int().min(1).describe("Region height in logical pixels"),
+  x: z.number().int(),
+  y: z.number().int(),
+  width: z.number().int().min(1),
+  height: z.number().int().min(1),
 });
 
 /** Start slurp and collect its stdout until the virtual drag finishes. */
@@ -166,23 +166,19 @@ export function registerCaptureTools(server: McpServer): void {
     {
       title: "Select and capture a region",
       description:
-        "Capture the full desktop, an output, a window or a region. In human mode a region is selected with a " +
-        "visible slurp rectangle dragged by the same human mouse engine. " +
-        "Example: screenshot_select({target:'region', region:{x:100,y:100,width:400,height:300}}).",
+        "Capture the full desktop, an output, a window or a region. In human mode a region is selected with a visible slurp rectangle dragged by the same human mouse engine.",
       inputSchema: z.strictObject({
         target: z.enum(["full", "output", "window", "region"]).default("full")
           .describe("What to capture"),
-        method: z.enum(["geometry", "interactive"]).default("geometry")
-          .describe("geometry uses grim -g; interactive draws a slurp selection (human region default)"),
-        region: REGION.optional().describe("Logical region, required for target:'region'"),
-        window: z.string().min(1).optional().describe("Hyprland selector for target:'window'"),
+        method: z.enum(["geometry", "interactive"]).default("geometry").describe("geometry uses grim -g; interactive"),
+        region: REGION.optional().describe("Logical region, required for"),
+        window: z.string().min(1).optional(),
         include_cursor: z.boolean().default(false).describe("Include the pointer in the capture"),
         delay_ms: z.number().int().min(0).max(30_000).default(0).describe("Wait before capturing"),
         save_to: z.string().min(1).optional().describe("Optional path for the saved image"),
         to_clipboard: z.boolean().default(false).describe("Also put a PNG copy on the clipboard"),
         format: FORMAT.default("jpeg").describe("Image format"),
-        verify: z.enum(["none", "crop"]).default("none")
-          .describe("verify:'crop' returns a second cropped image from the same capture"),
+        verify: z.enum(["none", "crop"]).default("none").describe("verify:'crop' returns a second cropped"),
         verify_region: REGION.optional().describe("Region to crop when verify:'crop'"),
       }),
       annotations: { readOnlyHint: false, openWorldHint: true },
@@ -281,12 +277,11 @@ export function registerCaptureTools(server: McpServer): void {
     {
       title: "Capture matching crops",
       description:
-        "Take one screenshot and crop several labelled regions from that same instant. " +
-        "Example: screenshot_regions({regions:[{x:0,y:0,width:200,height:100,label:'toolbar'}]}).",
+        "Take one screenshot and crop several labelled regions from that same instant.",
       inputSchema: z.strictObject({
         regions: z.array(REGION.extend({ label: z.string().max(80).optional() })).min(1).max(24)
           .describe("Regions to crop from the same screenshot"),
-        save_dir: z.string().min(1).optional().describe("Optional allowed directory for cropped images"),
+        save_dir: z.string().min(1).optional().describe("Optional allowed directory for cropped"),
         format: FORMAT.default("jpeg").describe("Output format"),
       }),
       annotations: { readOnlyHint: true },
@@ -342,19 +337,18 @@ export function registerCaptureTools(server: McpServer): void {
     {
       title: "Annotate an image copy",
       description:
-        "Draw rectangles, arrows, highlights, text or numbered markers on a copy. The source is never changed. " +
-        "Example: annotate_image({source:'last',shapes:[{type:'rect',x:10,y:10,w:80,h:40}]}).",
+        "Draw rectangles, arrows, highlights, text or numbered markers on a copy. The source is never changed.",
       inputSchema: z.strictObject({
-        source: z.string().min(1).default("last").describe("Allowed image path or 'last' for the newest capture"),
+        source: z.string().min(1).default("last").describe("Allowed image path or 'last' for the"),
         shapes: z.array(z.strictObject({
           type: z.enum(["rect", "circle", "arrow", "highlight", "text", "number"]),
-          x: z.number().describe("X coordinate or circle/marker centre"),
-          y: z.number().describe("Y coordinate or circle/marker centre"),
+          x: z.number(),
+          y: z.number(),
           w: z.number().optional().describe("Width or diameter"),
           h: z.number().optional().describe("Height"),
-          x2: z.number().optional().describe("Arrow or rectangle end X"),
-          y2: z.number().optional().describe("Arrow or rectangle end Y"),
-          label: z.string().max(200).optional().describe("Text or marker label"),
+          x2: z.number().optional(),
+          y2: z.number().optional(),
+          label: z.string().max(200).optional(),
           color: z.string().max(60).optional().describe("ImageMagick colour"),
         })).min(1).max(60).describe("Shapes to draw in order"),
         save_to: z.string().min(1).optional().describe("Optional allowed output path"),
