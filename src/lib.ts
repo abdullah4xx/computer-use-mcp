@@ -52,7 +52,13 @@ export function runRaw(cmd: string, args: string[] = [], opts: CmdOptions = {}):
     child.stderr.on("data", (d: Buffer) => errs.push(d));
     child.on("error", (e) => {
       clearTimeout(timer);
-      reject(e);
+      // Missing helpers must never crash the MCP server. Callers inspect code
+      // or hasCommand()/firstAvailable() and report DEPENDENCY_MISSING.
+      resolve({
+        stdout: Buffer.concat(chunks),
+        stderr: `${Buffer.concat(errs).toString("utf8")}${e.message}`.trim(),
+        code: 127,
+      });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
