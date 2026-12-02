@@ -8,9 +8,14 @@ import { fileURLToPath } from "node:url";
 
 export const HOME = homedir();
 
-export const CONFIG_DIR = resolve(
-  process.env.COMPUTER_USE_CONFIG_DIR || join(HOME, ".config", "computer-use-mcp")
-);
+const CONFIG_ROOT = process.env.XDG_CONFIG_HOME || join(HOME, ".config");
+const requestedConfigDir = process.env.COMPUTER_USE_CONFIG_DIR;
+const configDirInput = requestedConfigDir || join(CONFIG_ROOT, "computer-use-mcp");
+// Support ~ and $HOME-style portable values in user-provided config paths.
+const expandedConfigDir = configDirInput
+  .replace(/^~(?=$|[\/\\])/, HOME)
+  .replace(/\$(?:HOME|USERPROFILE)/g, HOME);
+export const CONFIG_DIR = resolve(expandedConfigDir);
 export const DISABLE_FILE = join(CONFIG_DIR, "disabled");
 export const AUDIT_FILE = join(CONFIG_DIR, "audit.jsonl");
 export const MODE_FILE = join(CONFIG_DIR, "mode");
@@ -23,15 +28,16 @@ export const OUT_DIR = resolve(fileURLToPath(new URL("../out", import.meta.url))
 export const AB_TEST_FILE = join(OUT_DIR, "ab-test.html");
 export const GOLDEN_HUMANNESS_FILE = join(OUT_DIR, "golden-humanness.json");
 // Phase 10 capture defaults; callers may save elsewhere.
-export const SCREENSHOT_DIR = resolve(process.env.COMPUTER_USE_SCREENSHOT_DIR || join(HOME, "Pictures", "computer-use"));
-export const VIDEO_DIR = resolve(process.env.COMPUTER_USE_VIDEO_DIR || join(HOME, "Videos", "computer-use"));
+export const SCREENSHOT_DIR = resolve(expandHome(process.env.COMPUTER_USE_SCREENSHOT_DIR || join(HOME, "Pictures", "computer-use")));
+export const VIDEO_DIR = resolve(expandHome(process.env.COMPUTER_USE_VIDEO_DIR || join(HOME, "Videos", "computer-use")));
 export const RECORD_MAX_SECONDS = Math.max(1, Math.min(3600, Number(process.env.COMPUTER_USE_RECORD_MAX_SECONDS || 300)));
 export const TYPING_MODEL_FILE = fileURLToPath(new URL("../data/typing-model.json", import.meta.url));
 /** Human-readable change log: one Markdown file per agent modification. */
-export const EDITAGENT_DIR = join(HOME, "editagent");
+export const EDITAGENT_DIR = resolve(expandHome(process.env.COMPUTER_USE_EDITAGENT_DIR || join(HOME, "editagent")));
 /** Same cursor shape as the user's theme, but red. */
 export const AGENT_CURSOR_THEME = "XCursor-Pro-Hyprcursor-Red";
-export const AGENT_CURSOR_DIR = join(HOME, ".local", "share", "icons", AGENT_CURSOR_THEME, "hyprcursors");
+const DATA_ROOT = process.env.XDG_DATA_HOME || join(HOME, ".local", "share");
+export const AGENT_CURSOR_DIR = join(DATA_ROOT, "icons", AGENT_CURSOR_THEME, "hyprcursors");
 
 mkdirSync(CONFIG_DIR, { recursive: true });
 
@@ -66,9 +72,11 @@ export function setMode(mode: InputMode, persist = false): void {
 }
 
 function expandHome(p: string): string {
-  if (p === "~") return HOME;
-  if (p.startsWith("~/") || p.startsWith("~\\")) return join(HOME, p.slice(2));
-  return p;
+  let out = p;
+  if (out === "~") return HOME;
+  if (out.startsWith("~/") || out.startsWith("~\\")) return join(HOME, out.slice(2));
+  out = out.replace(/\$(?:HOME|USERPROFILE)/g, HOME);
+  return out;
 }
 
 // No server-side allowlists: file paths and shell commands are unrestricted.

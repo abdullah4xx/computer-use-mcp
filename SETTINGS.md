@@ -34,7 +34,7 @@ running `node dist/index.js`.
 | `COMPUTER_USE_PERMISSION_NOTIFY` | `1` | Show the black-text notification before input. |
 | `COMPUTER_USE_PERMISSION_NOTIFY_MS` | `30000` | Notification lifetime; the server also calls `CloseNotification` explicitly after this delay. |
 | `COMPUTER_USE_OCR_LANGUAGE` | `eng` | Default language for `ocr_screen`; set `ara` after installing `tesseract-data-ara`. |
-| `COMPUTER_USE_OCR_THREAD_LIMIT` | `1` | Tesseract OpenMP threads; one thread avoids a ~4s startup penalty on this desktop. |
+| `COMPUTER_USE_OCR_THREAD_LIMIT` | `1` | Tesseract OpenMP threads; one thread reduces startup overhead on many systems. |
 | `COMPUTER_USE_CURSOR_STEPS` | `24` | Number of visible mouse animation steps. |
 | `COMPUTER_USE_MOVE_DURATION_MS` | `500` | Default duration of a smooth mouse move; longer makes motion easier to follow. |
 | `COMPUTER_USE_CURSOR_IDLE_MS` | `8000` | Time after the last input before the red cursor reverts; refreshed on every input event. |
@@ -99,7 +99,8 @@ Sample comparison for one sample move (regenerate with `pnpm run plot:human`):
 | --- | --- | --- |
 | `COMPUTER_USE_CLOSE_APPS` | `1` | Close apps launched by `open_app` on `finish_agent_session`. |
 | `COMPUTER_USE_APP_IDLE_MS` | `60000` | Kept for compatibility; apps launched by `open_app` close only via `finish_agent_session`. |
-| `COMPUTER_USE_CONFIG_DIR` | `~/.config/computer-use-mcp` | Config, audit and cursor-state directory. |
+| `COMPUTER_USE_CONFIG_DIR` | `$XDG_CONFIG_HOME/computer-use-mcp` or `~/.config/computer-use-mcp` | Config, audit and cursor-state directory. `~`, `$HOME`, and `$USERPROFILE` are accepted. |
+| `COMPUTER_USE_EDITAGENT_DIR` | `~/editagent` | Human-readable change-note directory when `COMPUTER_USE_EDITAGENT=1`. |
 
 ## Arabic OCR
 

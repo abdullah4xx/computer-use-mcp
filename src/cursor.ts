@@ -98,7 +98,8 @@ function configuredUserTheme(): string | null {
   const fromEnv = process.env.XCURSOR_THEME?.trim();
   if (fromEnv && fromEnv !== AGENT_CURSOR_THEME) return fromEnv;
   try {
-    const text = readFileSync(join(process.env.HOME || "", ".config", "hypr", "config", "env.lua"), "utf8");
+    const configRoot = process.env.XDG_CONFIG_HOME || join(process.env.HOME || "", ".config");
+    const text = readFileSync(join(configRoot, "hypr", "config", "env.lua"), "utf8");
     const match = text.match(/XCURSOR_THEME"\s*,\s*"([^"]+)"/);
     if (match?.[1] && match[1] !== AGENT_CURSOR_THEME) return match[1];
   } catch {

@@ -2,6 +2,24 @@
 
 A local stdio MCP server for full Hyprland/Wayland desktop control from OpenCode.
 
+## Requirements / portability
+
+- **Linux + Hyprland + Wayland.** This is not a generic desktop server for Windows,
+  macOS, X11-only, or non-Hyprland Wayland compositors.
+- **Node.js >= 20.3** and **pnpm**; **C compiler** for `wlinput`, `wlkey`, `wlclip`.
+- Required: `hyprctl`, `gsettings` (optional but recommended), Wayland
+  `wlr-virtual-pointer-unstable-v1` + `virtual-keyboard-unstable-v1`, `wl-clipboard`.
+- Optional helpers degrade with `DEPENDENCY_MISSING` + install hint: `grim`,
+  `slurp`, `wf-recorder`, `wl-screenrec`, `gpu-screen-recorder`, `ffmpeg`, `ffprobe`,
+  `ImageMagick`, `glib2`, `xdg-utils`, `tesseract`.
+- No hardcoded username or machine-local repo path. `HOME`, `XDG_CONFIG_HOME`,
+  `XDG_DATA_HOME`, `XDG_RUNTIME_DIR`, `XDG_CURRENT_DESKTOP`, `WAYLAND_DISPLAY`,
+  `DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, `DBUS_SESSION_BUS_ADDRESS`, `PULSE_SERVER`
+  are respected. `COMPUTER_USE_CONFIG_DIR`, `COMPUTER_USE_SCREENSHOT_DIR`,
+  `COMPUTER_USE_VIDEO_DIR`, `COMPUTER_USE_EDITAGENT_DIR` accept `~`, `$HOME`, `$USERPROFILE`.
+- Nothing in `src/` writes secrets or personal data. Audit logs and app profiles
+  live under `COMPUTER_USE_CONFIG_DIR` / `CONFIG_DIR`, not in this repo.
+
 ## Quick start
 
 ```bash
