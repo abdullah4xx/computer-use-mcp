@@ -16,11 +16,11 @@ environment variables.
 
 ## Tools
 
-101 tools covering input, screen, windows/workspaces, clipboard, media, system,
+102 tools covering input, screen, windows/workspaces, clipboard, media, system,
 files, captures, recordings, GUI actions, operator actions, grouped commands,
 file-manager transfers and safety. Prefer the grouped tools (`window_layout`,
-`file_ops`) and `operator_sequence` for multi-step work; they reduce agent
-round trips while keeping the same audited handlers. The rotating JSONL audit log lives at
+`file_ops`, `screen_ctl`) and `operator_sequence` for multi-step work; they reduce
+agent round trips while keeping the same audited handlers. The rotating JSONL audit log lives at
 `~/.config/computer-use-mcp/audit.jsonl`; human-readable change notes in
 `~/editagent` are opt-in with `COMPUTER_USE_EDITAGENT=1`.
 
@@ -149,6 +149,10 @@ window_layout({action: "focus", selector: "class:firefox"})
 window_layout({action: "move", selector: "address:0x123", workspace: 2})
 file_ops({action: "list", path: "~/Downloads", limit: 20})
 file_ops({action: "copy", source: "~/Downloads/a.txt", destination: "~/Documents/a.txt"})
+screen_ctl({action: "take_screenshot", params: {}})
+screen_ctl({action: "screenshot_select", params: {target: "region", region: {x: 100, y: 100, width: 400, height: 300}}})
+screen_ctl({action: "start_recording", params: {target: "full", fps: 5, max_seconds: 10}})
+screen_ctl({action: "ocr_screen", params: {}})
 ```
 
 The human text pipeline is expressed through the operator: `select` performs the

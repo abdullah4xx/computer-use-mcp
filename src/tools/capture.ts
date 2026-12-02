@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
+import { createToolGroup, type ToolGroup } from "../registry.js";
 import {
   audit, getMode, pathAllowed, SCREENSHOT_DIR,
 } from "../config.js";
@@ -160,8 +161,9 @@ async function clipboardImage(buffer: Buffer, format: "png" | "jpeg"): Promise<s
   return null;
 }
 
-export function registerCaptureTools(server: McpServer): void {
-  server.registerTool(
+export function registerCaptureTools(server: McpServer, group?: ToolGroup): ToolGroup {
+  const g = group ?? createToolGroup(server);
+  g.register(
     "screenshot_select",
     {
       title: "Select and capture a region",
@@ -272,7 +274,7 @@ export function registerCaptureTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  g.register(
     "screenshot_regions",
     {
       title: "Capture matching crops",
@@ -332,7 +334,7 @@ export function registerCaptureTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  g.register(
     "annotate_image",
     {
       title: "Annotate an image copy",
@@ -408,4 +410,5 @@ export function registerCaptureTools(server: McpServer): void {
       }
     }
   );
+  return g;
 }

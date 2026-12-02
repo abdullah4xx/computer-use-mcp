@@ -18,6 +18,7 @@ export const SERVER_INSTRUCTIONS = [
   "11. operator_action provides a normalized action vocabulary; use operator_actions to list canonical names and verify:true for honest before/after change reporting.",
   "12. Prefer window_layout and file_ops for window/workspace and file commands; each is one action-based schema over the same audited handlers.",
   "13. Use operator_sequence({steps:[...]}) to run up to 20 GUI actions in one call; it still checks the user is idle before each step.",
+  "14. Prefer screen_ctl for take_screenshot, screenshot_select, screenshot_regions, ocr_screen, annotate_image, and recording actions.",
 ].join("\n");
 
 export const FULL_GUIDE = [

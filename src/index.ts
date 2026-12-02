@@ -18,6 +18,7 @@ import { registerMediaTools } from "./tools/media.js";
 import { registerOperatorTools } from "./tools/operator.js";
 import { installRecorderShutdownHooks } from "./recorder.js";
 import { registerRecordingTools } from "./tools/recording.js";
+import { registerScreenCtlTools } from "./tools/screen-ctl.js";
 import { registerSafetyTools } from "./tools/safety.js";
 import { registerScreenTools } from "./tools/screen.js";
 import { registerSystemTools } from "./tools/system.js";
@@ -44,8 +45,10 @@ function createServer(): McpServer {
     });
 
   registerInputTools(server);
-  registerScreenTools(server);
-  registerCaptureTools(server);
+  const screenGroup = registerScreenTools(server);
+  const captureGroup = registerCaptureTools(server);
+  const recordingGroup = registerRecordingTools(server);
+  registerScreenCtlTools(server, captureGroup, screenGroup, recordingGroup);
   registerWindowTools(server);
   registerClipboardTools(server);
   registerMediaTools(server);
@@ -55,7 +58,6 @@ function createServer(): McpServer {
   registerTransferTools(server);
   registerGuiActionTools(server);
   registerOperatorTools(server);
-  registerRecordingTools(server);
   registerSafetyTools(server);
   return server;
 }

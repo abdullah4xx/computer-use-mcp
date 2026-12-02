@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
+import { createToolGroup, type ToolGroup } from "../registry.js";
 import {
   audit, OCR_LANGUAGE, OCR_THREAD_LIMIT, pathAllowed, RECORD_MAX_SECONDS, VIDEO_DIR,
 } from "../config.js";
@@ -55,8 +56,9 @@ async function resolveVideoPath(save_to: string | undefined, prefix: "shot" | "r
   return { ok: true, path: checked.path };
 }
 
-export function registerRecordingTools(server: McpServer): void {
-  server.registerTool(
+export function registerRecordingTools(server: McpServer, group?: ToolGroup): ToolGroup {
+  const g = group ?? createToolGroup(server);
+  g.register(
     "start_recording",
     {
       title: "Start screen recording",
@@ -118,7 +120,7 @@ export function registerRecordingTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  g.register(
     "stop_recording",
     {
       title: "Stop screen recording",
@@ -137,7 +139,7 @@ export function registerRecordingTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  g.register(
     "get_recording_status",
     {
       title: "Get recording status",
@@ -151,7 +153,7 @@ export function registerRecordingTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  g.register(
     "recording_frames",
     {
       title: "Extract recording frames",
@@ -248,7 +250,7 @@ export function registerRecordingTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  g.register(
     "trim_recording",
     {
       title: "Trim a recording",
@@ -297,7 +299,7 @@ export function registerRecordingTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  g.register(
     "get_video_info",
     {
       title: "Probe a video file",
@@ -313,6 +315,7 @@ export function registerRecordingTools(server: McpServer): void {
       return screenTextResult(`${r.stdout.trim()}\nDuration: ${parseFfprobeDuration(r.stdout) ?? "unknown"}s`);
     }
   );
+  return g;
 }
 
 function dependencyMissingAnyText(): string {

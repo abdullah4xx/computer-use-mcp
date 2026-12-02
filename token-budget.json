@@ -1,6 +1,6 @@
 {
-  "total": 69500,
-  "tools": 101,
+  "total": 69993,
+  "tools": 102,
   "limits": {
     "total": 70000,
     "perTool": 2500,
@@ -60,6 +60,7 @@
     "set_volume": 514,
     "set_mode": 505,
     "copy_file": 501,
+    "screen_ctl": 493,
     "fm_select": 488,
     "move_window_to_workspace": 478,
     "delete_file": 459,

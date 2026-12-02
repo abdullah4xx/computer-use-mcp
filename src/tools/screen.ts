@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
+import { createToolGroup, type ToolGroup } from "../registry.js";
 import { audit, OCR_LANGUAGE, OCR_THREAD_LIMIT, pathAllowed } from "../config.js";
 import {
   fail, imageResult, markdownTable, parseJson, runRaw, runCommand,
@@ -59,8 +60,9 @@ export async function capture(opts: {
   return fallback.stdout;
 }
 
-export function registerScreenTools(server: McpServer): void {
-  server.registerTool(
+export function registerScreenTools(server: McpServer, group?: ToolGroup): ToolGroup {
+  const g = group ?? createToolGroup(server);
+  g.register(
     "take_screenshot",
     {
       title: "Take screenshot",
@@ -111,7 +113,7 @@ export function registerScreenTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  g.register(
     "get_screen_size",
     {
       title: "Get screen size",
@@ -138,7 +140,7 @@ export function registerScreenTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  g.register(
     "list_outputs",
     {
       title: "List displays",
@@ -170,7 +172,7 @@ export function registerScreenTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  g.register(
     "ocr_screen",
     {
       title: "Read text on screen",
@@ -203,4 +205,5 @@ export function registerScreenTools(server: McpServer): void {
       }
     }
   );
+  return g;
 }
