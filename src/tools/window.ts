@@ -114,9 +114,17 @@ export async function windowRegion(selector: string): Promise<
 }
 
 export async function focusSelector(selector: string): Promise<string | null> {
+  const active = await activeAddress();
+  const normalized = selector.trim().toLowerCase();
+  if (normalized === "activewindow") {
+    return active ? null : "No active window";
+  }
   const resolved = await resolveWindowStrict(selector);
   if (!resolved.ok) return resolved.error;
   const target = resolved.target;
+  // Fast path: already focused. Skipping the dispatch saves two hyprctl calls
+  // and matters for operator_sequence batches that reuse one window.
+  if (active?.toLowerCase() === target.address.toLowerCase()) return null;
   const address = normalizeSelector(target.address);
   const r = await hyprEval(`hl.dispatch(hl.dsp.focus({window = ${luaString(address)}}))`);
   if (!r.ok) return r.error || `could not focus ${selector}`;
