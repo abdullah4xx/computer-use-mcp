@@ -366,6 +366,7 @@ export interface DragRequest {
   hold_pause_ms?: number;
   /** Hover at the source before pressing the button; 0 disables it. */
   hover_ms?: number;
+  skipControl?: boolean;
 }
 
 /**
@@ -376,8 +377,10 @@ export interface DragRequest {
 export async function performMouseDrag(request: DragRequest): Promise<{ ok: boolean; error?: string; fallback?: string }> {
   const { from_x, from_y, to_x, to_y, button = "left", duration_ms = 500 } = request;
   const useMode = effectiveMode(request.mode);
-  const control = await requireControl();
-  if (!control.ok) return { ok: false, error: control.error };
+  if (!request.skipControl) {
+    const control = await requireControl();
+    if (!control.ok) return { ok: false, error: control.error };
+  }
   const startBounds = await checkPointerBounds(from_x, from_y);
   if (startBounds) return { ok: false, error: startBounds };
   const endBounds = await checkPointerBounds(to_x, to_y);
@@ -535,6 +538,7 @@ export interface KeyPressRequest {
   choices?: number;
   context?: string;
   mode?: InputMode;
+  skipControl?: boolean;
 }
 
 /**
@@ -548,8 +552,10 @@ export async function performKeyPress(request: KeyPressRequest): Promise<{
   combo?: string;
 }> {
   const { keys, hold_ms = 0, window = "activewindow", choices = 1, context, mode } = request;
-  const control = await requireControl();
-  if (!control.ok) return { ok: false, error: control.error };
+  if (!request.skipControl) {
+    const control = await requireControl();
+    if (!control.ok) return { ok: false, error: control.error };
+  }
   if (window.trim().toLowerCase() !== "activewindow") {
     const focusError = await focusSelector(window);
     if (focusError) return { ok: false, error: focusError };
@@ -599,6 +605,7 @@ export interface ClickRequest {
   mode?: InputMode;
   /** Hold the button for this many milliseconds; 0 uses the modelled dwell. */
   hold_ms?: number;
+  skipControl?: boolean;
 }
 
 /**
@@ -624,11 +631,13 @@ export async function performMouseClick(request: ClickRequest): Promise<{
 
   if (useMode === "agent") {
     if (x !== undefined && y !== undefined) {
-      const moved = await moveCursor(x, y, { smooth: true, mode: useMode });
+      const moved = await moveCursor(x, y, { smooth: true, mode: useMode, skipControl: request.skipControl });
       if (moved.error) return { ok: false, error: moved.error };
     }
-    const control = await requireControl();
-    if (!control.ok) return { ok: false, error: control.error };
+    if (!request.skipControl) {
+      const control = await requireControl();
+      if (!control.ok) return { ok: false, error: control.error };
+    }
     const useXtest = backend === "xtest";
     const errors: string[] = [];
     const hold = explicitHold > 0 ? explicitHold : 55;
@@ -661,8 +670,10 @@ export async function performMouseClick(request: ClickRequest): Promise<{
     };
   }
 
-  const control = await requireControl();
-  if (!control.ok) return { ok: false, error: control.error };
+  if (!request.skipControl) {
+    const control = await requireControl();
+    if (!control.ok) return { ok: false, error: control.error };
+  }
   await humanMicroBreak();
   const session = humanSession();
   const practice = practiceFactorFor(context || "global", session.rng);
@@ -720,6 +731,7 @@ export interface ScrollRequest {
   x?: number;
   y?: number;
   mode?: InputMode;
+  skipControl?: boolean;
 }
 
 /** Shared scroll implementation used by mouse_scroll and the operator layer. */
@@ -728,11 +740,13 @@ export async function performMouseScroll(request: ScrollRequest): Promise<{ ok: 
   const useMode = effectiveMode(mode);
   if (useMode === "agent") {
     if (x !== undefined && y !== undefined) {
-      const moved = await moveCursor(x, y, { smooth: true });
+      const moved = await moveCursor(x, y, { smooth: true, skipControl: request.skipControl });
       if (moved.error) return { ok: false, error: moved.error };
     }
-    const control = await requireControl();
-    if (!control.ok) return { ok: false, error: control.error };
+    if (!request.skipControl) {
+      const control = await requireControl();
+      if (!control.ok) return { ok: false, error: control.error };
+    }
     const axis = direction === "up" || direction === "down" ? 0 : 1;
     const signed = direction === "down" || direction === "right" ? amount : -amount;
     const r = await virtualPointer(["reset", "time 0", `axis ${axis} ${signed}`, `axis_stop ${axis}`]);
@@ -740,8 +754,10 @@ export async function performMouseScroll(request: ScrollRequest): Promise<{ ok: 
     return { ok: r.ok, error: r.ok ? undefined : (r.error || "scroll failed") };
   }
 
-  const control = await requireControl();
-  if (!control.ok) return { ok: false, error: control.error };
+  if (!request.skipControl) {
+    const control = await requireControl();
+    if (!control.ok) return { ok: false, error: control.error };
+  }
   await humanMicroBreak();
   if (x !== undefined && y !== undefined) {
     const target = await checkedTarget(x, y);
@@ -778,6 +794,7 @@ export interface TypeRequest {
   how?: TypingHow;
   humanize_errors?: boolean;
   mode?: InputMode;
+  skipControl?: boolean;
 }
 
 /** Shared type_text implementation used by the public tool and operator layer. */
@@ -788,8 +805,10 @@ export async function performTypeText(request: TypeRequest): Promise<{
     text, chunk_size = 12, paste_modifiers = PASTE_MODIFIERS,
     how, humanize_errors, mode,
   } = request;
-  const control = await requireControl();
-  if (!control.ok) return { ok: false, error: control.error, mode: effectiveMode(mode) };
+  if (!request.skipControl) {
+    const control = await requireControl();
+    if (!control.ok) return { ok: false, error: control.error, mode: effectiveMode(mode) };
+  }
   const useMode = effectiveMode(mode);
   if (useMode === "human") {
     const result = await typeHuman(text, paste_modifiers, how ?? "auto", humanize_errors ?? HUMAN_TYPOS);
@@ -857,9 +876,11 @@ export async function performTypeText(request: TypeRequest): Promise<{
 }
 
 /** Press or release one mouse button without a click; exits always clean up. */
-export async function performMouseButton(button: "left" | "middle" | "right", down: boolean): Promise<{ ok: boolean; error?: string }> {
-  const control = await requireControl();
-  if (!control.ok) return { ok: false, error: control.error };
+export async function performMouseButton(button: "left" | "middle" | "right", down: boolean, skipControl = false): Promise<{ ok: boolean; error?: string }> {
+  if (!skipControl) {
+    const control = await requireControl();
+    if (!control.ok) return { ok: false, error: control.error };
+  }
   const code = MOUSE_BUTTON[button]! + 271;
   const result = await virtualPointer([`button ${code} ${down ? 1 : 0}`]);
   await audit("mouse_button", { button, down }, result.ok);

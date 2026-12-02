@@ -1,5 +1,5 @@
 {
-  "total": 69993,
+  "total": 69908,
   "tools": 102,
   "limits": {
     "total": 70000,
@@ -7,11 +7,11 @@
     "group": 3500
   },
   "byName": {
-    "operator_sequence": 2448,
+    "operator_sequence": 2440,
     "copy_between_apps": 2418,
-    "operator_action": 2230,
     "drag_and_drop": 2205,
     "screenshot_select": 2156,
+    "operator_action": 2153,
     "select_text": 1821,
     "paste_here": 1559,
     "file_ops": 1532,

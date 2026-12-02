@@ -161,13 +161,16 @@ function missing(action: OperatorActionName, field: string): OperatorResult {
 
 type DispatchResult = OperatorResult & { image?: Buffer };
 
-async function dispatch(action: OperatorActionName, args: Args): Promise<DispatchResult> {
+async function dispatch(action: OperatorActionName, args: Args, skipControl = false): Promise<DispatchResult> {
   const mode = args.mode;
   if (CONTROL_ACTIONS.has(action)) {
     // The idle guard runs before any focus change, so a strict window selector
-    // cannot slip past the user-activity gate either.
-    const control = await requireControl();
-    if (!control.ok) return skipped(action, control.error);
+    // cannot slip past the user-activity gate either. operator_sequence may
+    // check once up front with guard_once for speed; default remains per-step.
+    if (!skipControl) {
+      const control = await requireControl();
+      if (!control.ok) return skipped(action, control.error);
+    }
     const focusError = await bindWindow(args.window);
     if (focusError) return skipped(action, focusError);
   }
@@ -202,7 +205,7 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
     const asActive = { ...args, window: "activewindow" };
     if (action === "type") {
       const r = await performTypeText({
-        text: args.text!, mode, humanize_errors: false,
+        text: args.text!, mode, humanize_errors: false, skipControl: true,
       });
       return operatorResult(action, r.ok ? "Typed into the bound window." : "Typing failed.", {
         error: r.error,
@@ -210,7 +213,7 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
     }
     const r = await performKeyPress({
       keys: args.keys!, hold_ms: args.hold_ms, choices: args.choices,
-      window: asActive.window, mode,
+      window: asActive.window, mode, skipControl: true,
     });
     return operatorResult(action, r.ok ? `Sent ${r.combo || "key"} to the bound window.` : "Key send failed.", {
       error: r.error,
@@ -224,15 +227,15 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
     const point = await resolvePoint(args.point, args.x, args.y, args);
     if (!point.ok) return operatorResult(action, "No input was sent.", { error: point.error });
     if (action === "mouse_move") {
-      const r = await moveCursor(point.x, point.y, { pathModel: args.path_model, mode });
+      const r = await moveCursor(point.x, point.y, { pathModel: args.path_model, mode, skipControl: true });
       return operatorResult(action, `Moved cursor ${r.from.join(",")} → ${r.to.join(",")}.`, {
         error: r.error,
       });
     }
     if (action === "mouse_down") {
-      const moved = await moveCursor(point.x, point.y, { pathModel: args.path_model, mode });
+      const moved = await moveCursor(point.x, point.y, { pathModel: args.path_model, mode, skipControl: true });
       if (moved.error) return operatorResult(action, "No input was sent.", { error: moved.error });
-      const r = await performMouseButton(args.button, true);
+      const r = await performMouseButton(args.button, true, true);
       return operatorResult(action, `${args.button} button held until mouse_up or process cleanup.`, {
         error: r.error,
       });
@@ -240,7 +243,7 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
     const r = await performMouseClick({
       button: action === "right_click" ? "right" : action === "middle_click" ? "middle" : args.button,
       x: point.x, y: point.y, count: action === "double_click" ? 2 : args.count,
-      choices: args.choices, mode, hold_ms: args.hold_ms,
+      choices: args.choices, mode, hold_ms: args.hold_ms, skipControl: true,
     });
     if (userActive(r.error)) return retryLater(r.error);
     return operatorResult(
@@ -251,7 +254,7 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
   }
 
   if (action === "mouse_up") {
-    const r = await performMouseButton(args.button, false);
+    const r = await performMouseButton(args.button, false, true);
     return operatorResult(action, `${args.button} button released.`, { error: r.error });
   }
 
@@ -267,7 +270,7 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
     if (!to.ok) return operatorResult(action, "No input was sent.", { error: to.error });
     const r = await performMouseDrag({
       from_x: from.x, from_y: from.y, to_x: to.x, to_y: to.y,
-      button: args.button, mode,
+      button: args.button, mode, skipControl: true,
     });
     if (userActive(r.error)) return retryLater(r.error);
     return operatorResult(action, `Dragged ${args.button} button from ${from.x},${from.y} to ${to.x},${to.y}.`, {
@@ -287,7 +290,7 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
     if (!to.ok) return operatorResult(action, "No input was sent.", { error: to.error });
     const r = await performMouseDrag({
       from_x: from.x, from_y: from.y, to_x: to.x, to_y: to.y,
-      button: args.button, mode,
+      button: args.button, mode, skipControl: true,
     });
     if (userActive(r.error)) return retryLater(r.error);
     return operatorResult(action, `Selected text from ${from.x},${from.y} to ${to.x},${to.y}.`, { error: r.error });
@@ -300,7 +303,7 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
     if (point && !point.ok) return operatorResult(action, "No input was sent.", { error: point.error });
     const r = await performMouseScroll({
       direction: args.direction, amount: args.amount,
-      x: point?.ok ? point.x : undefined, y: point?.ok ? point.y : undefined, mode,
+      x: point?.ok ? point.x : undefined, y: point?.ok ? point.y : undefined, mode, skipControl: true,
     });
     if (userActive(r.error)) return retryLater(r.error);
     return operatorResult(action, `Scrolled ${args.direction} ${args.amount} step(s).`, { error: r.error });
@@ -309,7 +312,7 @@ async function dispatch(action: OperatorActionName, args: Args): Promise<Dispatc
   return operatorResult(action, "No input was sent.", { error: `No dispatcher for ${action}.` });
 }
 
-async function execute(args: Args): Promise<DispatchResult> {
+async function execute(args: Args, skipControl = false): Promise<DispatchResult> {
   const action = normalizeAction(args.action);
   if (!action) {
     return operatorResult(args.action, "No input was sent.", {
@@ -328,7 +331,7 @@ async function execute(args: Args): Promise<DispatchResult> {
       });
     }
   }
-  const result = await dispatch(action, args);
+  const result = await dispatch(action, args, skipControl);
   if (before && result.success && action !== "wait") {
     await sleep(args.verify_delay_ms);
     try {
@@ -360,6 +363,7 @@ const SEQUENCE = z.strictObject({
   delay_ms: z.number().int().min(0).max(5000).default(0),
   stop_on_error: z.boolean().default(true),
   stop_on_no_change: z.boolean().default(false),
+  guard_once: z.boolean().default(false),
 });
 
 type SequenceArgs = z.infer<typeof SEQUENCE>;
@@ -387,10 +391,19 @@ async function executeSequence(args: SequenceArgs): Promise<{ result: OperatorRe
   const results: DispatchResult[] = [];
   const images: Buffer[] = [];
   let stopped: string | null = null;
+  let prechecked = false;
+  if (args.guard_once) {
+    const control = await requireControl();
+    if (!control.ok) {
+      const result = skipped("sequence", control.error);
+      return { result, results: [result], images, stopped: "guard once failed" };
+    }
+    prechecked = true;
+  }
   for (let index = 0; index < args.steps.length; index++) {
     const raw = args.steps[index]!;
     const step: Args = { ...raw, window: raw.window ?? args.window, mode: args.mode, choices: 1 } as Args;
-    const result = await execute(step);
+    const result = await execute(step, prechecked);
     results.push(result);
     if (result.image && images.length < 4) images.push(result.image);
     if (!result.success && args.stop_on_error) {
@@ -431,8 +444,7 @@ export function registerOperatorTools(server: McpServer): void {
     {
       title: "Run a normalized operator action",
       description:
-        "WHAT: run one normalized GUI action (click, type, drag, scroll, screenshot, wait). " +
-        "WHEN: cross-app UI control. RETURNS: success, effect, error, optional verification.",
+        "WHAT: run one GUI action. WHEN: cross-app UI. RETURNS: success,effect,error,verification.",
       inputSchema: SCHEMA,
       annotations: { destructiveHint: true, openWorldHint: true },
     },
@@ -455,8 +467,7 @@ export function registerOperatorTools(server: McpServer): void {
     {
       title: "Run several operator actions in one call",
       description:
-        "WHAT: run up to 20 operator actions in order. WHEN: multi-step GUI work without extra round trips. " +
-        "RETURNS: per-step success/effect and optional screenshots.",
+        "WHAT: run up to 20 GUI actions in order. WHEN: multi-step work. RETURNS: per-step result+screenshots.",
       inputSchema: SEQUENCE,
       annotations: { destructiveHint: true, openWorldHint: true },
     },

@@ -559,12 +559,15 @@ export async function moveCursor(
   opts: {
     smooth?: boolean; durationMs?: number; steps?: number; mode?: InputMode;
     pathModel?: PathModel;
+    skipControl?: boolean;
   } = {}
 ): Promise<{ from: [number, number]; to: [number, number]; steps: number; error?: string; fallback?: string }> {
   const from = await currentCursorPosition();
-  const control = await requireControl();
-  if (!control.ok) {
-    return { from, to: from, steps: 0, error: control.error };
+  if (!opts.skipControl) {
+    const control = await requireControl();
+    if (!control.ok) {
+      return { from, to: from, steps: 0, error: control.error };
+    }
   }
   const bounds = await checkPointerBounds(x, y);
   if (bounds) return { from, to: from, steps: 0, error: bounds };
