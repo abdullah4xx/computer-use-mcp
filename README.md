@@ -43,7 +43,7 @@ agent round trips while keeping the same audited handlers. The rotating JSONL au
 `~/editagent` are opt-in with `COMPUTER_USE_EDITAGENT=1`.
 
 Short client instructions are sent at MCP initialize; `get_guide` returns the
-full fallback guide. Human input is the default: seeded personas produce visible
+full fallback guide. Human input is the default: seeded personas (`careful`, `average`, `fast`, `relaxed`, `fun`) produce visible
 mouse paths and human typing timing, with an automatic agent-motion fallback if
 a planner fails. `pnpm run test:human` runs pure deterministic tests and writes
 path/velocity/typing plots to `out/` without touching the live desktop.

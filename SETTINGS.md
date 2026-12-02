@@ -46,7 +46,7 @@ running `node dist/index.js`.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `COMPUTER_USE_SEED` | `20261129` | Seed for reproducible RNG, paths and typing delays. |
-| `COMPUTER_USE_PERSONA` | `average` | `careful`, `average`, `fast` or `relaxed` (pace, arc and timing spread). |
+| `COMPUTER_USE_PERSONA` | `average` | `careful`, `average`, `fast`, `relaxed`, or `fun` (`playful` alias) for pace, arc, overshoot, tremor and timing spread; `fun` adds bigger playful arcs and gentle corrections without changing the exact final target. |
 | `COMPUTER_USE_PATH_MODEL` | `sigma` | `sigma` adds Bezier arc, overshoot, corrections and tremor; `minjerk` keeps the old tight path; `curved` uses deterministic cubic-Bezier motion with jitter tapering to zero at both endpoints. `operator_action({path_model:'curved'})` overrides it for one action. |
 | `COMPUTER_USE_DRIFT_CHECK` | `1` | Abort a gesture if the real cursor is over tolerance twice in a row; `0` disables the check. |
 | `COMPUTER_USE_DRIFT_TOLERANCE_PX` | `40` | Per-reading drift tolerance in logical pixels. |

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { runRaw } from "../src/lib.js";
+import { runRaw, sleep } from "../src/lib.js";
 
 const BEFORE = "/tmp/opencode/cursor-before.png";
 const AFTER = "/tmp/opencode/cursor-after.png";
@@ -36,6 +36,7 @@ try {
   const idle = await client.callTool({ name: "wait_for_user_idle", arguments: { max_wait_ms: 12_000 } });
   if (idle.isError) throw new Error(await textOf(idle));
   console.log("IDLE:", await textOf(idle));
+  await sleep(700); // USER_ACTIVE_WINDOW_MS can be larger than USER_IDLE_MS; do not race it.
 
   await client.callTool({ name: "take_screenshot", arguments: { format: "png", include_image: false, save_path: BEFORE } });
   const beforeHash = await cropHash(BEFORE);

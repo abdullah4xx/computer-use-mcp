@@ -8,6 +8,7 @@ import {
   modifierGapMs,
   parkPoints,
   planClickTimings,
+  planCurvedMotion,
   planDuration,
   planMove,
   planRelativeMotion,
@@ -20,7 +21,7 @@ import { humanMotionCommands, humanMoveLines, movementLines } from "../src/curso
 import { timedKeyCommands } from "../src/tools/input.js";
 import { pressKeySpec } from "../src/tools/input.js";
 import {
-  advanceSession, createSessionState, microBreakMs, nextSessionFactor, PERSONAS,
+  advanceSession, createSessionState, microBreakMs, nextSessionFactor, PERSONAS, personaFromName,
   practiceFactor, practiceFactorFor, resetPracticeCounts, Rng,
 } from "../src/persona.js";
 import { humanDataStatus } from "../src/config.js";
@@ -94,7 +95,7 @@ const streamB = Array.from({ length: 12 }, () => rngB.next());
 assert.deepEqual(streamA, streamB, "same seed gives the same stream");
 assert.notDeepEqual(streamA, Array.from({ length: 12 }, () => new Rng(1235).next()));
 assert.equal(new Rng(9).fork(7).next(), new Rng(9).fork(7).next());
-assert.deepEqual(Object.keys(PERSONAS).sort(), ["average", "careful", "fast", "relaxed"]);
+assert.deepEqual(Object.keys(PERSONAS).sort(), ["average", "careful", "fast", "fun", "relaxed"]);
 for (const persona of Object.values(PERSONAS)) {
   assert.ok(persona.hickB >= 90 && persona.hickB <= 140);
   assert.ok([800, 1600].includes(persona.dpi));
@@ -102,6 +103,21 @@ for (const persona of Object.values(PERSONAS)) {
   assert.ok(persona.tremorRmsPx > 0 && persona.wpm > 0);
   assert.ok(persona.handedness === 1 || persona.handedness === -1);
 }
+assert.equal(personaFromName("fun").name, "fun");
+assert.equal(personaFromName("playful").name, "fun");
+assert.equal(personaFromName("unknown").name, "average");
+assert.ok(PERSONAS.fun.overshootScale > PERSONAS.average.overshootScale);
+assert.ok(PERSONAS.fun.arcBias > PERSONAS.average.arcBias);
+assert.ok(PERSONAS.fun.tremorRmsPx > PERSONAS.average.tremorRmsPx);
+const funFrom = { x: 100, y: 100 };
+const funTo = { x: 640, y: 360 };
+const averageSigmaMove = planMove(funFrom, funTo, { rng: new Rng(7), persona: PERSONAS.average, pathModel: "sigma", targetRadius: 12 });
+const funSigmaMove = planMove(funFrom, funTo, { rng: new Rng(7), persona: PERSONAS.fun, pathModel: "sigma", targetRadius: 12 });
+assert.ok(Math.abs(funSigmaMove.arcPx) > Math.abs(averageSigmaMove.arcPx), "fun persona makes bigger playful arcs");
+assert.deepEqual(funSigmaMove.points.at(-1)!, { x: funTo.x, y: funTo.y, dtMs: funSigmaMove.points.at(-1)!.dtMs });
+const funCurvedMove = planCurvedMotion(funFrom, funTo, { rng: new Rng(9), persona: PERSONAS.fun });
+assert.equal(funCurvedMove.pathModel, "curved");
+assert.deepEqual(funCurvedMove.points.at(-1)!, { x: funTo.x, y: funTo.y, dtMs: funCurvedMove.points.at(-1)!.dtMs });
 assert.equal(microBreakMs(PERSONAS.relaxed, 41, new Rng(1)), 0);
 assert.ok(microBreakMs(PERSONAS.relaxed, 42, new Rng(1)) <= 2500);
 assert.equal(microBreakMs(PERSONAS.average, 42, new Rng(1)), 0);

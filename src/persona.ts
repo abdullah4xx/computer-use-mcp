@@ -9,7 +9,7 @@
 
 import { HUMAN_PERSONA_NAME, HUMAN_SEED } from "./config.js";
 
-export type PersonaName = "careful" | "average" | "fast" | "relaxed";
+export type PersonaName = "careful" | "average" | "fast" | "relaxed" | "fun";
 
 export interface Persona {
   name: PersonaName;
@@ -70,10 +70,18 @@ export const PERSONAS: Record<PersonaName, Persona> = {
     handedness: -1, dpi: 800, hickB: 125, wpm: 55, typingOffset: 0.06,
     pollHz: 125, breakEvery: 42,
   },
+  fun: {
+    name: "fun", arcBias: 0.12, sigma: 0.42, overshootScale: 0.10,
+    tremorFreqHz: 9, tremorRmsPx: 1.6, typingSkill: 0.80, fatigueRate: 0.04,
+    handedness: 1, dpi: 800, hickB: 100, wpm: 72, typingOffset: 0,
+    pollHz: 125, breakEvery: 0,
+  },
 };
 
 export function personaFromName(name?: string): Persona {
-  return PERSONAS[(name as PersonaName) ?? "average"] ?? PERSONAS.average;
+  const key = (name || "").trim().toLowerCase();
+  if (key === "playful") return PERSONAS.fun;
+  return PERSONAS[key as PersonaName] ?? PERSONAS.average;
 }
 
 /** mulberry32: tiny, fast, deterministic and good enough for input timing. */
