@@ -2,11 +2,12 @@ import { readFile } from "node:fs/promises";
 import { arch, cpus, freemem, hostname, platform, release, totalmem, uptime } from "node:os";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { audit, checkConfirm, checkConfirm as confirm, checkShell, COMMAND_TIMEOUT_MS } from "../config.js";
+import { audit, COMMAND_TIMEOUT_MS } from "../config.js";
 import { resetPermission } from "../activity.js";
-import { activateAgentCursor, restoreAgentCursor } from "../cursor.js";
+import { requireControl, restoreAgentCursor } from "../cursor.js";
+import { stopRecording } from "../recorder.js";
 import { finishAgentSession, sessionStartLayout, trackApp } from "../session.js";
-import { fail, markdownTable, runCommand, spawnDetached, textResult, truncate } from "../lib.js";
+import { fail, markdownTable, parseJson, runCommand, screenTextResult, spawnDetached, textResult, truncate } from "../lib.js";
 
 const APP_ALIASES: Record<string, string> = {
   terminal: "kitty", term: "kitty", kitty: "kitty",
@@ -14,6 +15,70 @@ const APP_ALIASES: Record<string, string> = {
   files: "xdg-open", "file manager": "xdg-open",
   editor: "kitty", code: "code",
 };
+
+/** Internal notification helper shared by recording tools. */
+export async function notifyDesktop(title: string, message: string): Promise<boolean> {
+  const hints = "{'urgency': <byte 1>}";
+  const r = await runCommand("gdbus", [
+    "call", "--session",
+    "--dest", "org.freedesktop.Notifications",
+    "--object-path", "/org/freedesktop/Notifications",
+    "--method", "org.freedesktop.Notifications.Notify",
+    "computer-use-mcp", "0", "", title, message, "[]", hints, "4000",
+  ], { timeoutMs: 8000 });
+  return r.code === 0;
+}
+
+interface ClientWindow {
+  address?: string;
+  class?: string;
+  title?: string;
+  pid?: number;
+  focused?: boolean;
+  workspace?: string | number;
+}
+
+interface RunningApp {
+  className: string;
+  windowCount: number;
+  focused: boolean;
+  pid: number | null;
+  workspace: string;
+  titles: string[];
+}
+
+async function listRunningApps(): Promise<{ apps: RunningApp[]; totalWindows: number }> {
+  const r = await runCommand("hyprctl", ["clients", "-j"]);
+  if (r.code !== 0) {
+    throw new Error(`hyprctl clients failed (exit ${r.code}): ${r.stderr.trim() || r.stdout.trim()}`);
+  }
+  const windows = parseJson<ClientWindow[]>(r.stdout);
+  const groups = new Map<string, ClientWindow[]>();
+  for (const window of windows) {
+    const key = (window.class || "unknown").toLowerCase();
+    const bucket = groups.get(key) ?? [];
+    bucket.push(window);
+    groups.set(key, bucket);
+  }
+  const apps: RunningApp[] = [];
+  for (const [className, bucket] of groups) {
+    const focusedWindow = bucket.find((w) => w.focused);
+    const pid: number | null =
+      typeof focusedWindow?.pid === "number" ? focusedWindow.pid : typeof bucket[0]?.pid === "number" ? bucket[0].pid : null;
+    const workspace = focusedWindow?.workspace !== undefined ? String(focusedWindow.workspace) : String(bucket[0]?.workspace ?? "");
+    const titles = [...new Set(bucket.map((w) => w.title || "").filter(Boolean))].slice(0, 3);
+    apps.push({
+      className,
+      windowCount: bucket.length,
+      focused: Boolean(focusedWindow),
+      pid,
+      workspace,
+      titles,
+    });
+  }
+  apps.sort((a, b) => b.windowCount - a.windowCount);
+  return { apps, totalWindows: windows.length };
+}
 
 export function registerSystemTools(server: McpServer): void {
   server.registerTool(
@@ -59,9 +124,9 @@ export function registerSystemTools(server: McpServer): void {
       title: "List processes",
       description: "List running processes sorted by CPU usage, with optional text filter and pagination.",
       inputSchema: z.strictObject({
-        filter: z.string().optional().describe("Case-insensitive substring filter on the command line"),
-        limit: z.number().int().min(1).max(500).default(40).describe("Maximum processes to return"),
-        offset: z.number().int().min(0).default(0).describe("Number of matches to skip"),
+        filter: z.string().optional(),
+        limit: z.number().int().min(1).max(500).default(40),
+        offset: z.number().int().min(0).default(0),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -90,20 +155,16 @@ export function registerSystemTools(server: McpServer): void {
     {
       title: "Run shell command",
       description:
-        "Run a shell command with a timeout, capturing stdout and stderr. Subject to the optional " +
-        "COMPUTER_USE_SHELL_ALLOWLIST and COMPUTER_USE_REQUIRE_CONFIRM settings, and always audited.",
+        "Run any shell command with a timeout, capturing stdout and stderr. No server-side command " +
+        "allowlist; every call is audited and destructive approval belongs to client permissions.",
       inputSchema: z.strictObject({
-        command: z.string().min(1).max(8000).describe("Shell command to execute"),
-        timeout_ms: z.number().int().min(100).max(120_000).default(COMMAND_TIMEOUT_MS).describe("Timeout in milliseconds"),
-        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
+        command: z.string().min(1).max(8000),
+        timeout_ms: z.number().int().min(100).max(120_000).default(COMMAND_TIMEOUT_MS),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
-    async ({ command, timeout_ms, confirm_token }) => {
-      const confirmation = checkConfirm(confirm_token);
-      if (confirmation) return fail(confirmation);
-      const allow = checkShell(command);
-      if (allow) return fail(allow);
+    async ({ command, timeout_ms, confirm_token: _confirmToken }) => {
       const r = await runCommand("bash", ["-lc", command], { timeoutMs: timeout_ms, maxBytes: 2_000_000 });
       await audit("run_command", { command: command.slice(0, 500), code: r.code, timeout_ms }, r.code === 0);
       const out = truncate(r.stdout, 12_000);
@@ -114,21 +175,52 @@ export function registerSystemTools(server: McpServer): void {
   );
 
   server.registerTool(
+    "list_apps",
+    {
+      title: "List running applications",
+      description:
+        "WHAT: list running desktop applications with window counts, focus and workspace. WHEN: before open_app to choose what to launch.",
+      inputSchema: z.strictObject({
+        response_format: z.enum(["markdown", "json"]).default("markdown").describe("Output format"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ response_format }) => {
+      const { apps, totalWindows } = await listRunningApps();
+      await audit("list_apps", { apps: apps.length, totalWindows });
+      if (response_format === "json") {
+        return screenTextResult(JSON.stringify({ total_windows: totalWindows, apps }, null, 2));
+      }
+      const rows = apps.map((app) => [
+        app.className,
+        String(app.windowCount),
+        app.focused ? "yes" : "no",
+        app.pid === null ? "" : String(app.pid),
+        app.workspace,
+        app.titles.join(", "),
+      ]);
+      const body = markdownTable(["Class", "Windows", "Focused", "PID", "Workspace", "Titles"], rows);
+      return screenTextResult(truncate(body));
+    },
+  );
+
+  server.registerTool(
     "open_app",
     {
       title: "Open an application",
       description:
-        "Launch an application detached. Known aliases: terminal/kitty, browser/firefox, files/xdg-open, " +
-        "or any executable name. Example: open_app({app: 'terminal'}).",
+        "Launch an application detached. Known aliases: terminal/kitty, browser/firefox, files/xdg-open, or any executable name.",
       inputSchema: z.strictObject({
-        app: z.string().min(1).describe("Application name or alias"),
+        app: z.string().min(1),
         args: z.array(z.string()).default([]).describe("Arguments passed to the application"),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
-    async ({ app, args }) => {
-      await activateAgentCursor();
+    async ({ app, args, confirm_token: _confirmToken }) => {
       const exe = APP_ALIASES[app.toLowerCase()] || app;
+      const control = await requireControl();
+      if (!control.ok) return fail(control.error);
       const pid = spawnDetached(exe, args);
       trackApp(pid, exe);
       await audit("open_app", { app, exe, args, pid, auto_close: true });
@@ -143,7 +235,7 @@ export function registerSystemTools(server: McpServer): void {
       title: "Open a URL",
       description: "Open a URL in the default browser via xdg-open.",
       inputSchema: z.strictObject({
-        url: z.string().min(1).max(4000).describe("HTTP(S) URL to open"),
+        url: z.string().min(1).max(4000),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -161,10 +253,10 @@ export function registerSystemTools(server: McpServer): void {
       title: "Send desktop notification",
       description: "Show a desktop notification via the freedesktop.org D-Bus notification service.",
       inputSchema: z.strictObject({
-        title: z.string().min(1).max(200).describe("Notification title"),
+        title: z.string().min(1).max(200),
         message: z.string().min(1).max(2000).describe("Notification body"),
         urgency: z.enum(["low", "normal", "critical"]).default("normal").describe("Urgency hint"),
-        timeout_ms: z.number().int().min(0).max(60_000).default(5000).describe("Timeout in milliseconds"),
+        timeout_ms: z.number().int().min(0).max(60_000).default(5000),
       }),
       annotations: { destructiveHint: false, openWorldHint: true },
     },
@@ -190,7 +282,7 @@ export function registerSystemTools(server: McpServer): void {
       description: "List systemd user services (and optionally system services).",
       inputSchema: z.strictObject({
         scope: z.enum(["user", "system"]).default("user").describe("Which systemd manager to query"),
-        filter: z.string().optional().describe("Optional substring filter"),
+        filter: z.string().optional(),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -214,15 +306,11 @@ export function registerSystemTools(server: McpServer): void {
         service: z.string().min(1).max(200).describe("Service unit name, e.g. waybar.service"),
         action: z.enum(["start", "stop", "restart", "enable", "disable", "status"]).describe("Action to perform"),
         scope: z.enum(["user", "system"]).default("user").describe("Which systemd manager to use"),
-        confirm_token: z.string().optional().describe("Required only when COMPUTER_USE_REQUIRE_CONFIRM=1"),
+        confirm_token: z.string().optional().describe("Deprecated; client controls approval"),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
-    async ({ service, action, scope, confirm_token }) => {
-      if (action !== "status") {
-        const confirmation = confirm(confirm_token);
-        if (confirmation) return fail(confirmation);
-      }
+    async ({ service, action, scope, confirm_token: _confirmToken }) => {
       const args = [...(scope === "system" ? [] : ["--user"]), action, service, "--no-pager"];
       const r = await runCommand("systemctl", args, { timeoutMs: 20_000 });
       await audit("control_service", { service, action, scope }, r.code === 0);
@@ -243,10 +331,17 @@ export function registerSystemTools(server: McpServer): void {
     },
     async () => {
       const result = await finishAgentSession(sessionStartLayout);
+      const recording = await stopRecording("finish_agent_session");
       await restoreAgentCursor();
       resetPermission();
-      await audit("finish_agent_session", result);
-      return textResult(JSON.stringify(result, null, 2));
+      const output = {
+        ...result,
+        recording: recording.ok
+          ? { stopped: true, path: recording.path, duration_s: recording.duration_s }
+          : { stopped: false, reason: recording.error || "no active recording" },
+      };
+      await audit("finish_agent_session", output);
+      return textResult(JSON.stringify(output, null, 2));
     }
   );
 }

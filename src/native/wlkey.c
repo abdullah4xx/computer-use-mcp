@@ -5,6 +5,8 @@
 //   up KEYNAME     release a key
 //   tap KEYNAME    press and release with a short gap
 //   sleep MS       pause between events
+//   reset          start an absolute timestamp schedule at the current time
+//   time MS        stamp the next key event at offset MS from reset (F2)
 #include <ctype.h>
 #include <errno.h>
 #include <stdint.h>
@@ -28,11 +30,30 @@ static struct xkb_keymap *g_keymap;
 static uint32_t g_mods;
 static xkb_keycode_t g_held[128];
 static size_t g_held_count;
+/** F2: planned timestamp offset for the next key event. */
+static uint32_t g_base_ms = 0;
+static uint32_t g_stamp_ms = 0;
+static int g_base_set = 0;
+static int g_stamp_set = 0;
+static uint32_t g_last_ms = 0;
 
 static uint32_t now_ms(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (uint32_t)((uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1'000'000);
+}
+
+/** Planned timestamps keep the human rhythm even if Node sends a batch late. */
+static uint32_t event_time(void) {
+  uint32_t wall = now_ms();
+  uint32_t stamp = g_stamp_set
+    ? (g_base_set ? g_base_ms + g_stamp_ms : wall + g_stamp_ms)
+    : wall;
+  g_stamp_set = 0;
+  if ((int32_t)(stamp - wall) > 0) stamp = wall; // never in the future
+  if ((int32_t)(stamp - g_last_ms) < 0) stamp = g_last_ms; // never decreasing
+  g_last_ms = stamp;
+  return stamp;
 }
 
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
@@ -178,7 +199,7 @@ static int key_event(const char *name, uint32_t state) {
     fprintf(stderr, "unknown key: %s\n", name ? name : "(null)");
     return -1;
   }
-  zwp_virtual_keyboard_v1_key(g_keyboard, now_ms(), kc, state);
+  zwp_virtual_keyboard_v1_key(g_keyboard, event_time(), kc, state);
   if (state == 1) {
     if (g_held_count < sizeof(g_held) / sizeof(g_held[0])) g_held[g_held_count++] = kc;
   } else {
@@ -207,6 +228,38 @@ static int handle(const char *line) {
     struct timespec ts = { 0, 12'000'000L };
     nanosleep(&ts, NULL);
     return key_event(name, 0);
+  }
+  if (strcmp(op, "release") == 0) {
+    xkb_keycode_t held[128];
+    size_t count = g_held_count;
+    memcpy(held, g_held, count * sizeof(held[0]));
+    for (size_t i = 0; i < count; i++) {
+      zwp_virtual_keyboard_v1_key(g_keyboard, event_time(), held[i], 0);
+    }
+    g_held_count = 0;
+    recompute_mods();
+    return 0;
+  }
+  if (strcmp(op, "sync") == 0) {
+    wl_display_flush(g_display);
+    printf("ok\n");
+    fflush(stdout);
+    return 0;
+  }
+  if (strcmp(op, "reset") == 0) {
+    g_base_ms = now_ms();
+    g_base_set = 1;
+    g_stamp_set = 0;
+    return 0;
+  }
+  if (strcmp(op, "time") == 0) {
+    char *ms = strtok_r(NULL, " \t\r\n", &save);
+    if (!ms) return fail("time needs milliseconds");
+    long value = strtol(ms, NULL, 10);
+    if (value < 0 || value > 3600000) return fail("invalid time stamp");
+    g_stamp_ms = (uint32_t)value;
+    g_stamp_set = 1;
+    return 0;
   }
   if (strcmp(op, "sleep") == 0) {
     char *ms = strtok_r(NULL, " \t\r\n", &save);

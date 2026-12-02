@@ -1,27 +1,28 @@
-import { AGENT_APP_IDLE_MS, AGENT_CLOSE_APPS, audit } from "./config.js";
+import { readFileSync } from "node:fs";
+import { audit } from "./config.js";
 import { hyprEval, luaString } from "./hypr.js";
 import { parseJson, runCommand, sleep } from "./lib.js";
 
-/** Apps launched by the agent, so they can be closed when the burst ends. */
-interface TrackedApp { pid: number; name: string }
+/** Apps launched by the agent, so finish_agent_session can close them. */
+interface TrackedApp { pid: number; name: string; cmdline: string | null }
 
 const tracked: TrackedApp[] = [];
-let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Report agent activity so the auto-close countdown starts over. */
-export function refreshAppIdleTimer(): void {
-  if (!AGENT_CLOSE_APPS || tracked.length === 0 || !idleTimer) return;
-  idleTimer.refresh();
+/** Read /proc/<pid>/cmdline so a recycled PID can never be killed by mistake. */
+function procCmdline(pid: number): string | null {
+  try {
+    const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    return raw.replace(/\0/g, " ").trim() || null;
+  } catch {
+    return null;
+  }
 }
 
-/** Remember an app the agent launched and arm/reset the idle close timer. */
+/** Remember an app the agent launched. It is closed only on finish_agent_session. */
 export function trackApp(pid: number, name: string): void {
   if (pid <= 0) return;
-  if (!tracked.some((a) => a.pid === pid)) tracked.push({ pid, name });
-  if (!AGENT_CLOSE_APPS) return;
-  if (idleTimer) clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => void closeTrackedApps(), AGENT_APP_IDLE_MS);
-  idleTimer.unref?.();
+  if (tracked.some((a) => a.pid === pid)) return;
+  tracked.push({ pid, name, cmdline: procCmdline(pid) });
 }
 
 interface Client { address: string; pid: number; class?: string; title?: string }
@@ -35,22 +36,71 @@ async function windowsForPid(pid: number): Promise<Client[]> {
   }
 }
 
+/** Wait for a window that was not in `before` and return its address. */
+export async function waitForNewWindow(before: Set<string>, timeoutMs: number): Promise<string | null> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  for (;;) {
+    const r = await runCommand("hyprctl", ["clients", "-j"], { timeoutMs: 3000 });
+    try {
+      const current = parseJson<Client[]>(r.stdout);
+      const fresh = current.find((w) => w.address && !before.has(w.address.toLowerCase()));
+      if (fresh) return fresh.address;
+    } catch {
+      // hyprctl can answer with a transient error while an app is starting.
+    }
+    if (Date.now() >= deadline) return null;
+    await sleep(200);
+  }
+}
+
+/** Snapshot current window addresses for waitForNewWindow. */
+export async function windowAddresses(): Promise<Set<string>> {
+  const r = await runCommand("hyprctl", ["clients", "-j"], { timeoutMs: 3000 });
+  try {
+    return new Set(parseJson<Client[]>(r.stdout).map((w) => (w.address || "").toLowerCase()).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+async function activeAddress(): Promise<string | null> {
+  const r = await runCommand("hyprctl", ["activewindow", "-j"], { timeoutMs: 5000 });
+  try {
+    return parseJson<Client>(r.stdout).address ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Close every app that the agent opened and is still running. */
 export async function closeTrackedApps(): Promise<{ closed: string[]; failed: string[] }> {
-  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   const closed: string[] = [];
   const failed: string[] = [];
   for (const app of tracked.splice(0)) {
     try {
       const wins = await windowsForPid(app.pid);
       if (wins.length === 0) {
+        const current = procCmdline(app.pid);
+        if (!app.cmdline || !current || current !== app.cmdline) {
+          failed.push(`${app.name} (pid ${app.pid}): process no longer matches the launched app`);
+          continue;
+        }
         process.kill(app.pid, "SIGTERM");
         closed.push(`${app.name} (pid ${app.pid})`);
         continue;
       }
       for (const w of wins) {
         const addr = /^0x[0-9a-f]+$/i.test(w.address) ? `address:${w.address.toLowerCase()}` : null;
-        if (addr) await hyprEval(`hl.dispatch(hl.dsp.focus({window = ${luaString(addr)}}))`, 300);
+        if (!addr) {
+          failed.push(`${app.name}: unsafe window address ${w.address || "(none)"}`);
+          continue;
+        }
+        const focus = await hyprEval(`hl.dispatch(hl.dsp.focus({window = ${luaString(addr)}}))`, 300);
+        const active = focus.ok ? await activeAddress() : null;
+        if (!active || active.toLowerCase() !== w.address.toLowerCase()) {
+          failed.push(`${app.name}: could not verify focus before closing ${w.address}`);
+          continue;
+        }
         const r = await hyprEval("hl.dispatch(hl.dsp.window.close())", 300);
         if (r.ok) closed.push(`${app.name} (${w.title || w.class || addr || app.pid})`);
         else failed.push(`${app.name}: ${r.error || "close failed"}`);
@@ -86,7 +136,7 @@ export async function restoreLayout(saved: string | null): Promise<boolean> {
   return r.code === 0;
 }
 
-/** Full end-of-burst cleanup: close apps, restore layout and permission state. */
+/** Explicit cleanup: close tracked apps and restore the keyboard layout. */
 export async function finishAgentSession(savedLayout: string | null): Promise<{
   apps: { closed: string[]; failed: string[] };
   layout_restored: boolean;
