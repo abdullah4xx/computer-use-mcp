@@ -4,6 +4,8 @@
 
 A local stdio MCP server for full Hyprland/Wayland desktop control from OpenCode.
 
+Requires Hyprland on Wayland, Node.js 20.3 or newer, and pnpm.
+
 ## Quick start
 
 ```bash
@@ -197,3 +199,7 @@ bind = SUPER, ESC, exec, touch ~/.config/computer-use-mcp/disabled
   permissions. The server never requires a `confirm_token` (the deprecated
   optional field is ignored), and `COMPUTER_USE_REQUIRE_CONFIRM` /
   `COMPUTER_USE_CONFIRM_TOKEN` are no-ops.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
