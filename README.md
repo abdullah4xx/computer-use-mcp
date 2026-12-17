@@ -1,3 +1,5 @@
+**English** · [العربية](README.ar.md)
+
 # computer-use-mcp
 
 A local stdio MCP server for full Hyprland/Wayland desktop control from OpenCode.
