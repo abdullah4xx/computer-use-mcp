@@ -28,8 +28,8 @@ pnpm run smoke
 
 التفاصيل الكاملة والأمثلة في [README الإنجليزي](README.md).
 
-</div>
-
 ## الترخيص
 
 هذا المشروع تحت [رخصة MIT](LICENSE).
+
+</div>
